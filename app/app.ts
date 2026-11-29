@@ -110,8 +110,16 @@ function renderNav() {
   const items = sortedProjects()
     .map((p) => {
       const current = view.kind === 'project' && view.path === p.path;
+      const count = onKits(p).length;
+      const badge = p.missing || p.ignored
+        ? '<span class="nav-meta muted">⊘</span>'
+        : p.warnings.length
+          ? `<span class="nav-meta warn" title="${esc(t('needs_attention'))}">!</span>`
+          : count
+            ? `<span class="nav-meta">${count}</span>`
+            : '';
       return `<li><button class="nav" data-go="project" data-path="${esc(p.path)}" aria-current="${current}" title="${esc(p.name)}">
-        <span aria-hidden="true">${projectIcon(p)}</span><span class="nav-name">${esc(p.name)}</span></button></li>`;
+        <span aria-hidden="true">${projectIcon(p)}</span><span class="nav-name">${esc(p.name)}</span>${badge}</button></li>`;
     })
     .join('');
   $('#nav').innerHTML = `
@@ -136,11 +144,12 @@ function renderIcon(logo: string | null | undefined, fallback: string, cls: stri
 }
 
 function alwaysOnBlock(): string {
-  const plugins = (report?.alwaysOn ?? [])
+  const list = report?.alwaysOn ?? [];
+  const plugins = list
     .map((p) => `<li><span class="always-head">${renderIcon(p.logo, '🔌', 'always-logo')}<strong>${esc(p.name)}</strong></span><span class="muted">${esc(p.description)}</span></li>`)
     .join('');
   return `<details class="card always">
-    <summary><strong>${esc(t('always_on'))}</strong> <span class="muted">${esc(t('always_on_sub'))}</span></summary>
+    <summary><strong>${esc(t('always_on'))}</strong> <span class="badge">${list.length + 1}</span> <span class="muted">${esc(t('always_on_sub'))}</span></summary>
     <p class="muted small">${esc(t('always_on_hint'))}</p>
     <ul class="always-list">
       <li><span class="always-head"><span class="always-emoji" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong></span><span class="muted">${esc(t('builtin_tools_desc'))}</span></li>
@@ -149,6 +158,7 @@ function alwaysOnBlock(): string {
 }
 
 function renderOverview(): string {
+  const totalKits = report!.kits.length;
   const cards = sortedProjects()
     .map((p) => {
       const on = onKits(p);
@@ -159,18 +169,24 @@ function renderOverview(): string {
           ? `<span class="muted small">${esc(t('ignored_card'))}</span>`
           : on.map((k) => `<span class="chip">${renderIcon(k.logo, k.icon, 'chip-logo')}<span>${esc(kitName(k))}</span></span>`).join('') ||
             `<span class="muted small">${esc(t('base_only'))}</span>`;
+      const meta = p.missing || p.ignored
+        ? ''
+        : p.warnings.length
+          ? `<span class="warn-dot">${esc(t('needs_attention'))}</span>`
+          : `<span class="pcard-count muted small">${on.length}/${totalKits}</span>`;
       return `<button class="card pcard" data-go="project" data-path="${esc(p.path)}">
-        <span class="pcard-head"><span aria-hidden="true">${projectIcon(p)}</span><strong>${esc(p.name)}</strong>
-        ${p.warnings.length ? `<span class="warn-dot">${esc(t('needs_attention'))}</span>` : ''}</span>
+        <span class="pcard-head"><span aria-hidden="true">${projectIcon(p)}</span><strong>${esc(p.name)}</strong>${meta}</span>
         <span class="chips">${chips}</span>
         ${pinned ? `<span class="muted small">${esc(t('pinned_count', {n: pinned}))}</span>` : ''}</button>`;
     })
     .join('');
   const notices = (report?.notices ?? []).map((n) => `<div class="alert" role="status">⚠ ${esc(msgText(n))}</div>`).join('');
+  const stats = t('stats_summary', {projects: report!.projects.length, kits: totalKits});
   return `<header class="head">
       <div><h1>${esc(t('overview'))}</h1><p class="muted">${esc(t('overview_intro'))}</p></div>
       <button class="btn" data-act="rescan-all" ${busy ? 'disabled' : ''}>${esc(t('rescan_all'))}</button>
     </header>
+    <div class="hint-bar"><span>${esc(stats)}</span><span class="hint-sep" aria-hidden="true">·</span><span class="muted">${esc(t('switch_hint'))}</span></div>
     ${notices}
     <div class="grid">${cards}</div>
     ${alwaysOnBlock()}`;
@@ -180,28 +196,53 @@ function kitRow(p: Project, k: Kit): string {
   const s = p.kits[k.id];
   if (!s) return '';
   const mine = s.user !== null;
+  const activeSkills = s.on && s.skills.length ? s.skills : k.skills;
+  const skillPill = activeSkills.length
+    ? `<span class="skill-pill" title="${esc(activeSkills.join(', '))}">${esc(t('skill_count', {n: activeSkills.length}))}</span>`
+    : '';
   const badge = mine
     ? `<span class="badge mine">${esc(t('badge_manual'))}</span><button class="link" data-act="reset" data-kit="${esc(k.id)}">${esc(t('reset_auto'))}</button>`
     : `<span class="badge">${esc(t('badge_auto'))}</span>`;
   const autoNote = mine ? ` ${esc(t('if_auto', {state: t(s.auto ? 'state_on' : 'state_off')}))}` : '';
   const id = `sw-${k.id}`;
-  return `<li class="kit">
+  return `<li class="kit ${s.on ? 'kit-on' : 'kit-off'}">
     <span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo')}</span>
     <div class="kit-body">
-      <div class="kit-title"><label for="${esc(id)}"><strong>${esc(kitName(k))}</strong></label>${badge}</div>
-      <div class="muted small">${esc(kitDesc(k))}</div>
-      <div class="muted small" id="${esc(id)}-d">${esc(reasonText(s))}${autoNote}</div>
+      <div class="kit-title"><label for="${esc(id)}"><strong>${esc(kitName(k))}</strong></label>${skillPill}${badge}</div>
+      <div class="kit-desc">${esc(kitDesc(k))}</div>
+      <div class="kit-reason ${s.on ? 'on' : ''}" id="${esc(id)}-d"><span class="dot" aria-hidden="true"></span><span>${esc(reasonText(s))}${autoNote}</span></div>
     </div>
     <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(k.id)}"
       ${s.on ? 'checked' : ''} ${busy ? 'disabled' : ''} aria-describedby="${esc(id)}-d">
   </li>`;
 }
 
+function renderKitGroups(p: Project): string {
+  const pluginKits = report!.kits.filter((k) => k.plugin);
+  const personalKits = report!.kits.filter((k) => !k.plugin);
+  if (pluginKits.length && personalKits.length) {
+    return `<div class="kit-group">
+        <h3 class="group-head">${esc(t('plugin_kits'))} <span class="muted">(${pluginKits.length})</span></h3>
+        <ul class="card list">${pluginKits.map((k) => kitRow(p, k)).join('')}</ul>
+      </div>
+      <div class="kit-group">
+        <h3 class="group-head">${esc(t('personal_kits'))} <span class="muted">(${personalKits.length})</span></h3>
+        <ul class="card list">${personalKits.map((k) => kitRow(p, k)).join('')}</ul>
+      </div>`;
+  }
+  return `<ul class="card list">${report!.kits.map((k) => kitRow(p, k)).join('')}</ul>`;
+}
+
 function renderProject(p: Project): string {
   const total = report!.kits.length;
   const on = onKits(p).length;
   const warn = p.warnings.length
-    ? `<div class="alert" role="status">${p.warnings.map((w) => `⚠ ${esc(msgText(w))}`).join('<br>')}</div>`
+    ? p.warnings
+        .map((w) => {
+          const isTip = w.code === 'cli_missing';
+          return `<div class="alert ${isTip ? 'info' : ''}" role="status">${isTip ? 'ℹ' : '⚠'} ${esc(msgText(w))}</div>`;
+        })
+        .join('')
     : '';
   const found = p.found.length
     ? `<p class="muted small found">${esc(t('found_in_project'))} ${p.found.map((f) => `<code>${esc(f)}</code>`).join(' ')}</p>`
@@ -216,9 +257,10 @@ function renderProject(p: Project): string {
   if (p.missing) body = `<div class="alert">${esc(t('missing_body'))}</div>`;
   else if (p.ignored) body = `<div class="alert">${esc(t('ignored_body'))}</div>`;
   else
-    body = `<section><h2>${esc(t('kits_for_project'))}</h2>
-        <ul class="card list">${report!.kits.map((k) => kitRow(p, k)).join('')}</ul>
-        <p class="muted small">${esc(t('switch_hint'))}</p></section>`;
+    body = `<section class="kits-sec">
+        <div class="sec-head"><h2>${esc(t('kits_for_project'))}</h2><p class="muted small sec-hint">ℹ ${esc(t('switch_hint'))}</p></div>
+        ${renderKitGroups(p)}
+      </section>`;
   return `<header class="head">
       <div class="title-row"><span class="big-icon" aria-hidden="true">${projectIcon(p)}</span>
       <div><h1>${esc(p.name)}</h1>
