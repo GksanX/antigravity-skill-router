@@ -14,7 +14,7 @@ type Rule = {file: string; path: string; size: number};
 type Msg = {code: string; [k: string]: unknown};
 type PluginInfo = {id: string; name: string; description: string; logo?: string | null; enabled: boolean};
 type Project = {
-  id: string; name: string; path: string; ignored: boolean; missing: boolean;
+  id: string; name: string; path: string; logo?: string | null; ignored: boolean; missing: boolean;
   kits: Record<string, KitState>; found: string[]; rules: Rule[]; warnings: Msg[];
 };
 type Report = {
@@ -117,7 +117,7 @@ function renderNav() {
             ? `<span class="nav-meta">${count}</span>`
             : '';
       return `<li><button class="nav" data-go="project" data-path="${esc(p.path)}" aria-current="${current}" title="${esc(p.name)}">
-        <span aria-hidden="true">${projectIcon(p)}</span><span class="nav-name">${esc(p.name)}</span>${badge}</button></li>`;
+        <span class="nav-ico" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'nav-logo')}</span><span class="nav-name">${esc(p.name)}</span>${badge}</button></li>`;
     })
     .join('');
   $('#nav').innerHTML = `
@@ -185,7 +185,7 @@ function renderOverview(): string {
             ? `<span class="pcard-count muted small">${on.length}/${totalKits}</span>`
             : '';
       return `<button class="card pcard" data-go="project" data-path="${esc(p.path)}">
-        <span class="pcard-head"><span aria-hidden="true">${projectIcon(p)}</span><strong>${esc(p.name)}</strong>${meta}</span>
+        <span class="pcard-head"><span class="pcard-ico" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'pcard-logo')}</span><strong>${esc(p.name)}</strong>${meta}</span>
         <span class="chips">${chips}</span>
         ${pinned ? `<span class="muted small">${esc(t('pinned_count', {n: pinned}))}</span>` : ''}</button>`;
     })
@@ -277,7 +277,7 @@ function renderProject(p: Project): string {
         ${renderKitGroups(p)}
       </section>`;
   return `<header class="head">
-      <div class="title-row"><span class="big-icon" aria-hidden="true">${projectIcon(p)}</span>
+      <div class="title-row"><span class="big-icon" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'big-logo')}</span>
       <div><h1>${esc(p.name)}</h1>
       <p class="muted small">${p.missing || !total ? '' : `${esc(t('using', {on, total}))} · `}<span class="path">${esc(p.path)}</span></p></div></div>
       <button class="btn" data-act="rescan" ${busy || p.missing ? 'disabled' : ''}>${esc(t('rescan_project'))}</button>
@@ -449,8 +449,8 @@ $('#toast-undo').addEventListener('click', () => {
   fn?.();
 });
 
-// Swap broken remote Plugin logos back to their emoji fallback without inline handlers.
-$('#main').addEventListener(
+// Swap broken Plugin/Project logos back to their emoji fallback without inline handlers.
+document.addEventListener(
   'error',
   (e) => {
     const img = e.target;

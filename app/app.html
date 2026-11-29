@@ -59,6 +59,8 @@ h2 { font-size: 14px; margin: 0 0 8px; }
   padding: 6px 8px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
 .nav:hover { background: var(--bg2); }
 .nav[aria-current="true"] { background: var(--accent-soft); }
+.nav-ico { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.nav-logo { width: 16px; height: 16px; object-fit: contain; border-radius: 3px; }
 .nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-meta { font-size: 11px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
@@ -71,7 +73,8 @@ h2 { font-size: 14px; margin: 0 0 8px; }
 .head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
 .head p { margin: 4px 0 0; max-width: 70ch; }
 .title-row { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
-.big-icon { font-size: 28px; line-height: 1; }
+.big-icon { font-size: 28px; line-height: 1; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.big-logo { width: 30px; height: 30px; object-fit: contain; border-radius: 6px; }
 .path { overflow-wrap: anywhere; }
 .found { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
 .btn { padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2);
@@ -88,7 +91,9 @@ h2 { font-size: 14px; margin: 0 0 8px; }
 .pcard { display: grid; gap: 8px; padding: 14px; text-align: left; cursor: pointer; align-content: start;
   transition: border-color .12s, background-color .12s; }
 .pcard:hover { border-color: var(--accent); background: color-mix(in srgb, var(--bg2) 88%, var(--accent)); }
-.pcard-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.pcard-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pcard-ico { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.pcard-logo { width: 18px; height: 18px; object-fit: contain; border-radius: 4px; }
 .pcard-head strong { overflow-wrap: anywhere; }
 .pcard-count { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .warn-dot { margin-left: auto; color: var(--warn); font-size: 12px; white-space: nowrap; }

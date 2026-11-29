@@ -170,4 +170,14 @@ test('detects dependencies across Python, Rust, Go, and PHP manifests', () => {
   assert.ok(sig.found.includes('go.mod'));
 });
 
+test('detects app icons inside Projects and skips oversized files', () => {
+  const withIcon = path.join(tmp, 'proj-icon');
+  mk(path.join(withIcon, 'public', 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  assert.ok(router.projectLogo(withIcon)?.startsWith('data:image/svg+xml;base64,'));
+
+  const huge = path.join(tmp, 'proj-huge-icon');
+  mk(path.join(huge, 'icon.png'), Buffer.alloc(70000, 1));
+  assert.equal(router.projectLogo(huge), null);
+});
+
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
