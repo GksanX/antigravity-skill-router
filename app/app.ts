@@ -8,7 +8,7 @@ import {z} from 'zod';
 import {LOCALES, resolveLocale, type Dict} from './i18n';
 
 type Text = string | Record<string, string>;
-type Kit = {id: string; name: Text; icon: string; description: Text; plugin: string | null; builtin: boolean; skills: string[]};
+type Kit = {id: string; name: Text; icon: string; logo?: string | null; description: Text; plugin: string | null; builtin: boolean; skills: string[]};
 type KitState = {on: boolean; auto: boolean; user: boolean | null; signals: string[]; looksFor: string[]; skills: string[]};
 type Rule = {file: string; path: string; size: number};
 type Msg = {code: string; [k: string]: unknown};
@@ -19,7 +19,7 @@ type Project = {
 type Report = {
   version: string; kits: Kit[]; projects: Project[];
   outside: Record<string, {on: boolean; why: 'needed' | 'unused' | 'personal'}>;
-  alwaysOn: {id: string; name: string; description: string}[];
+  alwaysOn: {id: string; name: string; description: string; logo?: string | null}[];
   notices: Msg[]; paths: {overrides: string; kits: string; globalSkills: string};
   focus?: string; note?: Msg | null;
 };
@@ -130,15 +130,20 @@ function renderNav() {
   sel.value = view.kind === 'project' ? `p:${view.path}` : view.kind;
 }
 
+function renderIcon(logo: string | null | undefined, fallback: string, cls: string): string {
+  if (logo) return `<img class="${cls}" src="${esc(logo)}" alt="" decoding="async" data-fallback="${esc(fallback)}">`;
+  return esc(fallback);
+}
+
 function alwaysOnBlock(): string {
   const plugins = (report?.alwaysOn ?? [])
-    .map((p) => `<li><strong>${esc(p.name)}</strong><span class="muted">${esc(p.description)}</span></li>`)
+    .map((p) => `<li><span class="always-head">${renderIcon(p.logo, '🔌', 'always-logo')}<strong>${esc(p.name)}</strong></span><span class="muted">${esc(p.description)}</span></li>`)
     .join('');
   return `<details class="card always">
     <summary><strong>${esc(t('always_on'))}</strong> <span class="muted">${esc(t('always_on_sub'))}</span></summary>
     <p class="muted small">${esc(t('always_on_hint'))}</p>
     <ul class="always-list">
-      <li><strong>${esc(t('builtin_tools'))}</strong><span class="muted">${esc(t('builtin_tools_desc'))}</span></li>
+      <li><span class="always-head"><span class="always-emoji" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong></span><span class="muted">${esc(t('builtin_tools_desc'))}</span></li>
       ${plugins}
     </ul></details>`;
 }
@@ -152,7 +157,7 @@ function renderOverview(): string {
         ? `<span class="muted small">${esc(t('missing_card'))}</span>`
         : p.ignored
           ? `<span class="muted small">${esc(t('ignored_card'))}</span>`
-          : on.map((k) => `<span class="chip">${k.icon} ${esc(kitName(k))}</span>`).join('') ||
+          : on.map((k) => `<span class="chip">${renderIcon(k.logo, k.icon, 'chip-logo')}<span>${esc(kitName(k))}</span></span>`).join('') ||
             `<span class="muted small">${esc(t('base_only'))}</span>`;
       return `<button class="card pcard" data-go="project" data-path="${esc(p.path)}">
         <span class="pcard-head"><span aria-hidden="true">${projectIcon(p)}</span><strong>${esc(p.name)}</strong>
@@ -181,7 +186,7 @@ function kitRow(p: Project, k: Kit): string {
   const autoNote = mine ? ` ${esc(t('if_auto', {state: t(s.auto ? 'state_on' : 'state_off')}))}` : '';
   const id = `sw-${k.id}`;
   return `<li class="kit">
-    <span class="kit-icon" aria-hidden="true">${k.icon}</span>
+    <span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo')}</span>
     <div class="kit-body">
       <div class="kit-title"><label for="${esc(id)}"><strong>${esc(kitName(k))}</strong></label>${badge}</div>
       <div class="muted small">${esc(kitDesc(k))}</div>
@@ -227,7 +232,7 @@ function renderOutside(): string {
   const rows = report!.kits
     .map((k) => {
       const s = report!.outside[k.id];
-      return `<li class="kit"><span class="kit-icon" aria-hidden="true">${k.icon}</span>
+      return `<li class="kit"><span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo')}</span>
         <div class="kit-body"><strong>${esc(kitName(k))}</strong><div class="muted small">${esc(t(`why_${s?.why ?? 'unused'}`))}</div></div>
         <span class="state ${s?.on ? 'on' : ''}">${esc(t(s?.on ? 'st_on' : 'st_off'))}</span></li>`;
     })
@@ -386,6 +391,20 @@ $('#toast-undo').addEventListener('click', () => {
   $('#toast').hidden = true;
   fn?.();
 });
+
+// Swap broken remote Plugin logos back to their emoji fallback without inline handlers.
+$('#main').addEventListener(
+  'error',
+  (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.dataset.fallback) return;
+    const span = document.createElement('span');
+    span.setAttribute('aria-hidden', 'true');
+    span.textContent = img.dataset.fallback;
+    img.replaceWith(span);
+  },
+  true,
+);
 
 // ---------- host wiring ----------
 

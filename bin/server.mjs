@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
-import {VERSION, buildReport, discoverProjects, isRegistered, runSync, setOverride} from '../lib/router.mjs';
+import {VERSION, buildReport, discoverProjects, isRegistered, pluginLogoOrigins, runSync, setOverride} from '../lib/router.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_HTML = process.env.SKILL_ROUTER_APP_HTML || path.join(HERE, '..', 'dist', 'app.html');
@@ -117,13 +117,19 @@ function handle(method, params = {}) {
         log(e?.stack || String(e));
         return {isError: true, content: [{type: 'text', text: `Error: ${e?.message || e}`}]};
       }
-    case 'resources/list':
-      return {resources: [{uri: APP_URI, name: 'Skill Router', mimeType: APP_MIME, _meta: {ui: {prefersBorder: false}}}]};
+    case 'resources/list': {
+      const origins = pluginLogoOrigins();
+      const ui = origins.length ? {prefersBorder: false, csp: {resourceDomains: origins}} : {prefersBorder: false};
+      return {resources: [{uri: APP_URI, name: 'Skill Router', mimeType: APP_MIME, _meta: {ui}}]};
+    }
     case 'resources/templates/list':
       return {resourceTemplates: []};
-    case 'resources/read':
+    case 'resources/read': {
       if (params.uri !== APP_URI) throw Object.assign(new Error(`Unknown resource: ${params.uri}`), {code: -32602});
-      return {contents: [{uri: APP_URI, mimeType: APP_MIME, text: appHtml(), _meta: {ui: {prefersBorder: false}}}]};
+      const origins = pluginLogoOrigins();
+      const ui = origins.length ? {prefersBorder: false, csp: {resourceDomains: origins}} : {prefersBorder: false};
+      return {contents: [{uri: APP_URI, mimeType: APP_MIME, text: appHtml(), _meta: {ui}}]};
+    }
     default:
       throw Object.assign(new Error(`Method not found: ${method}`), {code: -32601});
   }

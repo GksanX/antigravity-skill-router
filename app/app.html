@@ -83,7 +83,8 @@ h2 { font-size: 14px; margin: 0 0 8px; }
 .pcard-head strong { overflow-wrap: anywhere; }
 .warn-dot { margin-left: auto; color: var(--warn); font-size: 12px; white-space: nowrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; align-content: flex-start; }
-.chip { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); }
+.chip-logo { width: 14px; height: 14px; object-fit: contain; border-radius: 3px; flex-shrink: 0; }
 
 .list { list-style: none; margin: 0; padding: 0; }
 .list > li + li { border-top: 1px solid var(--line); }
@@ -91,7 +92,8 @@ h2 { font-size: 14px; margin: 0 0 8px; }
 .row code { flex: 0 1 auto; }
 .row .muted { margin-right: auto; }
 .kit { display: flex; align-items: center; gap: 14px; padding: 12px 14px; }
-.kit-icon { font-size: 22px; width: 28px; text-align: center; flex-shrink: 0; }
+.kit-icon { font-size: 22px; width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.kit-logo { width: 24px; height: 24px; object-fit: contain; border-radius: 5px; }
 .kit-body { flex: 1; min-width: 0; }
 .kit-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .kit-title label { cursor: pointer; }
@@ -120,8 +122,11 @@ h2 { font-size: 14px; margin: 0 0 8px; }
 .always > p { margin: 0 14px 8px; }
 .always-list { list-style: none; margin: 0; padding: 0 14px 14px; display: grid; gap: 8px;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-.always-list li { display: grid; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+.always-list li { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--bg); font-size: 12px; }
+.always-head { display: flex; align-items: center; gap: 7px; }
+.always-logo { width: 16px; height: 16px; object-fit: contain; border-radius: 3px; flex-shrink: 0; }
+.always-emoji { font-size: 14px; line-height: 1; flex-shrink: 0; }
 
 #toast { position: fixed; inset-block-end: 16px; inset-inline-start: 50%; translate: -50% 0;
   display: flex; gap: 12px; align-items: center; padding: 8px 14px; border-radius: var(--radius);
