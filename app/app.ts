@@ -89,12 +89,19 @@ function projectIcon(p: Project): string {
   const first = onKits(p).find((k) => k.builtin) ?? onKits(p).find((k) => !k.builtin && k.icon !== '🧹');
   return first?.icon ?? '📁';
 }
+function signalText(s: string): string {
+  const m = /^(path|folder|file name|kit): (.*)$/.exec(s);
+  if (!m) return s;
+  if (m[1] === 'kit') return kitName(kitById(m[2])) || m[2];
+  const key = {path: 'sig_path', folder: 'sig_folder', 'file name': 'sig_file'}[m[1]]!;
+  return t(key, {kw: m[2]});
+}
 function reasonText(s: KitState): string {
   if (s.auto) {
     if (s.signals.includes('always')) return t('reason_always');
-    return t('reason_on', {signals: list(s.signals.slice(0, 3))});
+    return t('reason_on', {signals: list(s.signals.slice(0, 3).map(signalText))});
   }
-  return s.looksFor.length ? t('reason_off', {looks: list(s.looksFor.slice(0, 4))}) : t('reason_off_plain');
+  return s.looksFor.length ? t('reason_off', {looks: list(s.looksFor.slice(0, 4).map(signalText))}) : t('reason_off_plain');
 }
 
 // ---------- rendering ----------
