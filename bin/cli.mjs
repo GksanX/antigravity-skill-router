@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Command-line entry: sync Projects or print the panel report.
-//   node bin/cli.mjs [paths...] [--all] [--dry-run] [--json] [--report]
+// Command-line entry: sync Projects, revert changes, or print the panel report.
+//   node bin/cli.mjs [paths...] [--all] [--reset] [--dry-run] [--json] [--report]
 import path from 'node:path';
-import {buildReport, discoverProjects, runSync} from '../lib/router.mjs';
+import {buildReport, discoverProjects, runReset, runSync} from '../lib/router.mjs';
 
 const args = process.argv.slice(2);
 const flag = (f) => args.includes(f);
@@ -10,12 +10,13 @@ const flag = (f) => args.includes(f);
 if (flag('-h') || flag('--help')) {
   console.log(`Skill Router
 
-Usage: node bin/cli.mjs [paths...] [--all] [--dry-run] [--json] [--report]
+Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--dry-run] [--json] [--report]
 
   paths       Project directories to sync (default: current directory)
-  --all       Sync every registered Antigravity Project
+  --all       Target every registered Antigravity Project
+  --reset     Remove Skill Router's managed excludes (restore Antigravity defaults)
   --dry-run   Show what would change without writing files
-  --json      Print the sync summary as JSON
+  --json      Print the summary as JSON
   --report    Print the panel report as JSON and exit`);
   process.exit(0);
 }
@@ -31,7 +32,7 @@ for (const a of args.filter((x) => !x.startsWith('--'))) targets.push(path.resol
 if (!targets.length) targets.push(process.cwd());
 
 const dryRun = flag('--dry-run');
-const summary = runSync(targets, {dryRun});
+const summary = flag('--reset') ? runReset(targets, {dryRun}) : runSync(targets, {dryRun});
 if (flag('--json')) {
   console.log(JSON.stringify(summary, null, 2));
 } else {

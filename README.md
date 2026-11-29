@@ -59,9 +59,15 @@ npm test
 npm run validate   # agy plugin validate . --strict
 ```
 
-## Uninstall
+## Uninstall & Restore Defaults
 
-Remove the Plugin folder, then delete `~/.gemini/config/skill-router/`. To undo routing, delete each Project's `.agents/skills.json`.
+Run `--reset --all` first to remove Skill Router's managed excludes from every Project (any custom `entries`, `inherits`, or `exclude` rules you wrote are preserved):
+
+```bash
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --reset --all
+```
+
+Then remove the Plugin folder (`~/.gemini/config/plugins/skill-router`) and optionally `~/.gemini/config/skill-router/`. Your personal Skills in `~/.gemini/config/skills/` are never moved or deleted.
 
 ## License
 

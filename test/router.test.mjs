@@ -134,4 +134,23 @@ test('report lists Kits, Projects, read-only Plugin states, and missing-drive no
   assert.equal(r.outside.video.on, true);
 });
 
+test('runReset cleanly reverts managed excludes while preserving custom excludes', () => {
+  const projOnlyManaged = path.join(tmp, 'proj-only-managed');
+  mk(path.join(projOnlyManaged, 'readme.txt'), 'hi\n');
+  mk(path.join(projOnlyManaged, '.git', 'info', 'exclude'), '# local\n');
+
+  router.runSync([projOnlyManaged, projPlain]);
+  assert.equal(fs.existsSync(path.join(projOnlyManaged, '.agents', 'skills.json')), true);
+  assert.ok(fs.readFileSync(path.join(projOnlyManaged, '.git', 'info', 'exclude'), 'utf8').includes('.agents/skills.json'));
+
+  const res = router.runReset([projOnlyManaged, projPlain]);
+  assert.equal(res.projects[0].status, 'REMOVED');
+  assert.equal(fs.existsSync(path.join(projOnlyManaged, '.agents', 'skills.json')), false);
+  assert.equal(fs.readFileSync(path.join(projOnlyManaged, '.git', 'info', 'exclude'), 'utf8').includes('.agents/skills.json'), false);
+
+  // projPlain still keeps the user's own custom exclude
+  const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
+  assert.deepEqual(plainCfg.exclude, ['my-custom-exclude']);
+});
+
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
