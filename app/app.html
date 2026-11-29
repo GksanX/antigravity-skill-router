@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Skill Router</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: var(--color-background-primary, light-dark(#ffffff, #1b1b1d));
+  --bg2: var(--color-background-secondary, light-dark(#f5f5f7, #232326));
+  --fg: var(--color-text-primary, light-dark(#1f1f1f, #ececec));
+  --muted: var(--color-text-secondary, light-dark(#5f6368, #a8a8ad));
+  --line: var(--color-border-primary, light-dark(#dadce0, #3a3a3f));
+  --accent: var(--color-ring-primary, light-dark(#1a73e8, #8ab4f8));
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --warn: var(--color-text-warning, light-dark(#b06000, #fdd663));
+  --warn-bg: var(--color-background-warning, color-mix(in srgb, #f9ab00 12%, transparent));
+  --ok: var(--color-text-success, light-dark(#137333, #81c995));
+  --radius: 12px;
+  accent-color: var(--accent);
+  scrollbar-color: color-mix(in srgb, var(--muted) 60%, transparent) transparent;
+}
+[data-theme="dark"] { color-scheme: dark; }
+[data-theme="light"] { color-scheme: light; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+}
+button { font: inherit; color: inherit; }
+code { font-family: ui-monospace, monospace; font-size: 12px; padding: 1px 6px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); }
+h1 { font-size: 20px; margin: 0; line-height: 1.3; }
+h2 { font-size: 14px; margin: 0 0 8px; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.shell { container-type: inline-size; height: 100dvh; }
+.layout { display: grid; grid-template-columns: 1fr; height: 100%; min-height: 0; }
+.content { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+#nav { display: none; }
+.picker-bar { padding: 12px 16px 0; }
+#picker { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg2); color: var(--fg); font: inherit; }
+@container (min-width: 720px) {
+  .layout { grid-template-columns: 260px 1fr; }
+  #nav { display: block; border-right: 1px solid var(--line); padding: 12px; overflow-y: auto; overflow-x: hidden; }
+  .picker-bar { display: none; }
+}
+
+.brand { display: flex; flex-direction: column; padding: 4px 8px 12px; }
+.nav-head { font-size: 12px; font-weight: 500; color: var(--muted); margin: 14px 8px 4px; }
+.nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.nav { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 6px 8px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.nav:hover { background: var(--bg2); }
+.nav[aria-current="true"] { background: var(--accent-soft); }
+.nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#main { flex: 1; min-height: 0; padding: 20px 20px 72px; overflow-y: auto; display: grid; gap: 20px;
+  align-content: start; outline: none; }
+.head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.head p { margin: 4px 0 0; max-width: 70ch; }
+.title-row { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.big-icon { font-size: 28px; line-height: 1; }
+.path { overflow-wrap: anywhere; }
+.found { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0; }
+.btn { padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2);
+  cursor: pointer; white-space: nowrap; }
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn:disabled, .switch:disabled { opacity: .55; cursor: progress; }
+.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; }
+
+.card { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.pcard { display: grid; gap: 8px; padding: 14px; text-align: left; cursor: pointer; align-content: start; }
+.pcard:hover { border-color: var(--accent); }
+.pcard-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.pcard-head strong { overflow-wrap: anywhere; }
+.warn-dot { margin-left: auto; color: var(--warn); font-size: 12px; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; align-content: flex-start; }
+.chip { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); }
+
+.list { list-style: none; margin: 0; padding: 0; }
+.list > li + li { border-top: 1px solid var(--line); }
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.row code { flex: 0 1 auto; }
+.row .muted { margin-right: auto; }
+.kit { display: flex; align-items: center; gap: 14px; padding: 12px 14px; }
+.kit-icon { font-size: 22px; width: 28px; text-align: center; flex-shrink: 0; }
+.kit-body { flex: 1; min-width: 0; }
+.kit-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kit-title label { cursor: pointer; }
+.badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.badge.mine { border-color: transparent; background: var(--accent-soft); color: var(--fg); }
+.state { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.state.on { color: var(--ok); font-weight: 500; }
+
+/* Chromium lacks the native `switch` attribute; style the checkbox as a switch. */
+.switch { appearance: none; -webkit-appearance: none; flex-shrink: 0; margin: 0; cursor: pointer;
+  inline-size: 42px; block-size: 24px; border-radius: 999px; position: relative;
+  background: color-mix(in srgb, var(--muted) 45%, transparent); transition: background-color .15s; }
+.switch::before { content: ""; position: absolute; inset-block-start: 3px; inset-inline-start: 3px;
+  inline-size: 18px; block-size: 18px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: translate .15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::before { translate: 18px 0; }
+.switch:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+@media (forced-colors: active) { .switch { border: 1px solid CanvasText; } .switch:checked::before { background: Highlight; } }
+@media (prefers-reduced-motion: reduce) { .switch, .switch::before { transition: none; } }
+
+.alert { padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--warn);
+  background: var(--warn-bg); font-size: 13px; }
+.alert.info { border-color: var(--line); background: var(--bg2); }
+.always summary { padding: 12px 14px; cursor: pointer; }
+.always > p { margin: 0 14px 8px; }
+.always-list { list-style: none; margin: 0; padding: 0 14px 14px; display: grid; gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.always-list li { display: grid; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); font-size: 12px; }
+
+#toast { position: fixed; inset-block-end: 16px; inset-inline-start: 50%; translate: -50% 0;
+  display: flex; gap: 12px; align-items: center; padding: 8px 14px; border-radius: var(--radius);
+  background: var(--bg2); border: 1px solid var(--line); box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+#toast[hidden] { display: none; }
+#toast button { border: 0; background: none; color: var(--accent); font-weight: 600; cursor: pointer; }
+.loading { padding: 24px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="layout">
+    <nav id="nav" aria-label="Projects"></nav>
+    <div class="content">
+      <div class="picker-bar"><label class="muted small" for="picker" id="picker-label">Choose a Project</label><select id="picker"></select></div>
+      <main id="main" tabindex="-1"></main>
+    </div>
+  </div>
+</div>
+<div id="toast" role="status" aria-live="polite" hidden><span id="toast-text"></span><button id="toast-undo" type="button">Undo</button></div>
+<script type="module">/*APP_JS*/</script>
+</body>
+</html>

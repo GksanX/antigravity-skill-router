@@ -1,0 +1,11 @@
+{
+  "skill-router-sync": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./bin/hook.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

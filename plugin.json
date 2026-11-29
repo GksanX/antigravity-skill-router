@@ -1,0 +1,13 @@
+{
+  "name": "skill-router",
+  "displayName": "Skill Router",
+  "version": "0.1.0",
+  "description": "Load only the Skills each Project needs. Detects every Project's stack, routes Skill Kits per Project, and gives you a panel to switch Kits on or off.",
+  "logo": "assets/logo.svg",
+  "author": {"name": "GksanX", "url": "https://github.com/GksanX"},
+  "suggestedPrompts": [
+    "Open Skill Router",
+    "Which Skills does this Project load, and why?",
+    "Create a Kit for my data science Skills"
+  ]
+}
