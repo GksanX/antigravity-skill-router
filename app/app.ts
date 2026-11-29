@@ -8,19 +8,20 @@ import {z} from 'zod';
 import {LOCALES, resolveLocale, type Dict} from './i18n';
 
 type Text = string | Record<string, string>;
-type Kit = {id: string; name: Text; icon: string; logo?: string | null; description: Text; plugin: string | null; builtin: boolean; skills: string[]};
+type Kit = {id: string; kind: 'kit' | 'skill'; name: Text; icon: string; description: Text; skills: string[]};
 type KitState = {on: boolean; auto: boolean; user: boolean | null; signals: string[]; looksFor: string[]; skills: string[]};
 type Rule = {file: string; path: string; size: number};
 type Msg = {code: string; [k: string]: unknown};
+type PluginInfo = {id: string; name: string; description: string; logo?: string | null; enabled: boolean};
 type Project = {
   id: string; name: string; path: string; ignored: boolean; missing: boolean;
   kits: Record<string, KitState>; found: string[]; rules: Rule[]; warnings: Msg[];
 };
 type Report = {
   version: string; kits: Kit[]; projects: Project[];
-  outside: Record<string, {on: boolean; why: 'needed' | 'unused' | 'personal'}>;
-  alwaysOn: {id: string; name: string; description: string; logo?: string | null}[];
-  notices: Msg[]; paths: {overrides: string; kits: string; globalSkills: string};
+  outside: Record<string, {on: boolean; why: 'personal' | 'unused'}>;
+  plugins: PluginInfo[];
+  notices: Msg[]; paths: {overrides: string; kits: string; personalSkills: string};
   focus?: string; note?: Msg | null;
 };
 type View = {kind: 'overview'} | {kind: 'outside'} | {kind: 'project'; path: string};
@@ -47,10 +48,7 @@ function pickText(v: Text | undefined): string {
 }
 const kitById = (id: string) => report?.kits.find((k) => k.id === id);
 const kitName = (k: Kit | undefined) => (k ? pickText(k.name) : '');
-function kitDesc(k: Kit): string {
-  if (k.builtin && dict[`desc_${k.id}`]) return dict[`desc_${k.id}`];
-  return pickText(k.description);
-}
+const kitDesc = (k: Kit) => pickText(k.description);
 const list = (items: unknown[]) => items.map(String).join(', ');
 function setLocale(tag: string | undefined) {
   locale = resolveLocale(tag);
@@ -64,8 +62,7 @@ function msgText(m: Msg): string {
   if (typeof m.kit === 'string') p.kit = kitName(kitById(m.kit)) || m.kit;
   if (Array.isArray(m.names)) p.names = list(m.names);
   if (Array.isArray(m.skills)) p.skills = list(m.skills);
-  if (m.code === 'unassigned_skills') p.path = report?.paths.kits ?? 'kits.json';
-  const prefix = m.code === 'project_missing' || m.code === 'cli_missing' ? 'w_' : 'n_';
+  const prefix = m.code === 'project_missing' ? 'w_' : 'n_';
   return t(prefix + m.code, p);
 }
 
@@ -86,8 +83,9 @@ function onKits(p: Project): Kit[] {
 function projectIcon(p: Project): string {
   if (p.missing) return '⚠️';
   if (p.ignored) return '⏸️';
-  const first = onKits(p).find((k) => k.builtin) ?? onKits(p).find((k) => !k.builtin && k.icon !== '🧹');
-  return first?.icon ?? '📁';
+  const on = onKits(p);
+  const specific = on.find((k) => k.kind === 'kit' && !p.kits[k.id]?.signals.includes('always'));
+  return (specific ?? on.find((k) => k.kind === 'kit'))?.icon ?? '📁';
 }
 function signalText(s: string): string {
   const m = /^(path|folder|file name|kit): (.*)$/.exec(s);
@@ -143,17 +141,27 @@ function renderIcon(logo: string | null | undefined, fallback: string, cls: stri
   return esc(fallback);
 }
 
-function alwaysOnBlock(): string {
-  const list = report?.alwaysOn ?? [];
-  const plugins = list
-    .map((p) => `<li><span class="always-head">${renderIcon(p.logo, '🔌', 'always-logo')}<strong>${esc(p.name)}</strong></span><span class="muted">${esc(p.description)}</span></li>`)
+function pluginsBlock(): string {
+  const plugins = report?.plugins ?? [];
+  const enabledCount = plugins.filter((p) => p.enabled).length;
+  const rows = plugins
+    .map(
+      (p) => `<li class="${p.enabled ? '' : 'plugin-off'}">
+        <span class="always-head">
+          ${renderIcon(p.logo, '🔌', 'always-logo')}
+          <strong>${esc(p.name)}</strong>
+          <span class="state ${p.enabled ? 'on' : ''}">${esc(t(p.enabled ? 'st_on' : 'st_off'))}</span>
+        </span>
+        <span class="muted">${esc(p.description)}</span>
+      </li>`,
+    )
     .join('');
   return `<details class="card always">
-    <summary><strong>${esc(t('always_on'))}</strong> <span class="badge">${list.length + 1}</span> <span class="muted">${esc(t('always_on_sub'))}</span></summary>
+    <summary><strong>${esc(t('always_on'))}</strong> <span class="badge">${esc(t('plugins_count', {on: enabledCount, total: plugins.length}))}</span> <span class="muted">${esc(t('always_on_sub'))}</span></summary>
     <p class="muted small">${esc(t('always_on_hint'))}</p>
     <ul class="always-list">
-      <li><span class="always-head"><span class="always-emoji" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong></span><span class="muted">${esc(t('builtin_tools_desc'))}</span></li>
-      ${plugins}
+      <li><span class="always-head"><span class="always-emoji" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong><span class="state on">${esc(t('st_on'))}</span></span><span class="muted">${esc(t('builtin_tools_desc'))}</span></li>
+      ${rows}
     </ul></details>`;
 }
 
@@ -167,13 +175,15 @@ function renderOverview(): string {
         ? `<span class="muted small">${esc(t('missing_card'))}</span>`
         : p.ignored
           ? `<span class="muted small">${esc(t('ignored_card'))}</span>`
-          : on.map((k) => `<span class="chip">${renderIcon(k.logo, k.icon, 'chip-logo')}<span>${esc(kitName(k))}</span></span>`).join('') ||
+          : on.map((k) => `<span class="chip"><span>${esc(k.icon)}</span><span>${esc(kitName(k))}</span></span>`).join('') ||
             `<span class="muted small">${esc(t('base_only'))}</span>`;
       const meta = p.missing || p.ignored
         ? ''
         : p.warnings.length
           ? `<span class="warn-dot">${esc(t('needs_attention'))}</span>`
-          : `<span class="pcard-count muted small">${on.length}/${totalKits}</span>`;
+          : totalKits
+            ? `<span class="pcard-count muted small">${on.length}/${totalKits}</span>`
+            : '';
       return `<button class="card pcard" data-go="project" data-path="${esc(p.path)}">
         <span class="pcard-head"><span aria-hidden="true">${projectIcon(p)}</span><strong>${esc(p.name)}</strong>${meta}</span>
         <span class="chips">${chips}</span>
@@ -181,15 +191,18 @@ function renderOverview(): string {
     })
     .join('');
   const notices = (report?.notices ?? []).map((n) => `<div class="alert" role="status">⚠ ${esc(msgText(n))}</div>`).join('');
+  const emptyNote = !totalKits
+    ? `<div class="alert info">${esc(t('empty_kits', {dir: report!.paths.personalSkills, kits: report!.paths.kits}))}</div>`
+    : '';
   const stats = t('stats_summary', {projects: report!.projects.length, kits: totalKits});
   return `<header class="head">
       <div><h1>${esc(t('overview'))}</h1><p class="muted">${esc(t('overview_intro'))}</p></div>
       <button class="btn" data-act="rescan-all" ${busy ? 'disabled' : ''}>${esc(t('rescan_all'))}</button>
     </header>
     <div class="hint-bar"><span>${esc(stats)}</span><span class="hint-sep" aria-hidden="true">·</span><span class="muted">${esc(t('switch_hint'))}</span></div>
-    ${notices}
+    ${notices}${emptyNote}
     <div class="grid">${cards}</div>
-    ${alwaysOnBlock()}`;
+    ${pluginsBlock()}`;
 }
 
 function kitRow(p: Project, k: Kit): string {
@@ -197,7 +210,7 @@ function kitRow(p: Project, k: Kit): string {
   if (!s) return '';
   const mine = s.user !== null;
   const activeSkills = s.on && s.skills.length ? s.skills : k.skills;
-  const skillPill = activeSkills.length
+  const skillPill = k.kind === 'kit' && activeSkills.length
     ? `<span class="skill-pill" title="${esc(activeSkills.join(', '))}">${esc(t('skill_count', {n: activeSkills.length}))}</span>`
     : '';
   const badge = mine
@@ -205,11 +218,12 @@ function kitRow(p: Project, k: Kit): string {
     : `<span class="badge">${esc(t('badge_auto'))}</span>`;
   const autoNote = mine ? ` ${esc(t('if_auto', {state: t(s.auto ? 'state_on' : 'state_off')}))}` : '';
   const id = `sw-${k.id}`;
+  const desc = kitDesc(k);
   return `<li class="kit ${s.on ? 'kit-on' : 'kit-off'}">
-    <span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo')}</span>
+    <span class="kit-icon" aria-hidden="true">${esc(k.icon)}</span>
     <div class="kit-body">
       <div class="kit-title"><label for="${esc(id)}"><strong>${esc(kitName(k))}</strong></label>${skillPill}${badge}</div>
-      <div class="kit-desc">${esc(kitDesc(k))}</div>
+      ${desc ? `<div class="kit-desc">${esc(desc)}</div>` : ''}
       <div class="kit-reason ${s.on ? 'on' : ''}" id="${esc(id)}-d"><span class="dot" aria-hidden="true"></span><span>${esc(reasonText(s))}${autoNote}</span></div>
     </div>
     <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(k.id)}"
@@ -218,16 +232,19 @@ function kitRow(p: Project, k: Kit): string {
 }
 
 function renderKitGroups(p: Project): string {
-  const pluginKits = report!.kits.filter((k) => k.plugin);
-  const personalKits = report!.kits.filter((k) => !k.plugin);
-  if (pluginKits.length && personalKits.length) {
+  if (!report!.kits.length) {
+    return `<div class="alert info">${esc(t('empty_kits', {dir: report!.paths.personalSkills, kits: report!.paths.kits}))}</div>`;
+  }
+  const groupedKits = report!.kits.filter((k) => k.kind === 'kit');
+  const soloSkills = report!.kits.filter((k) => k.kind === 'skill');
+  if (groupedKits.length && soloSkills.length) {
     return `<div class="kit-group">
-        <h3 class="group-head">${esc(t('plugin_kits'))} <span class="muted">(${pluginKits.length})</span></h3>
-        <ul class="card list">${pluginKits.map((k) => kitRow(p, k)).join('')}</ul>
+        <h3 class="group-head">${esc(t('personal_kits'))} <span class="muted">(${groupedKits.length})</span></h3>
+        <ul class="card list">${groupedKits.map((k) => kitRow(p, k)).join('')}</ul>
       </div>
       <div class="kit-group">
-        <h3 class="group-head">${esc(t('personal_kits'))} <span class="muted">(${personalKits.length})</span></h3>
-        <ul class="card list">${personalKits.map((k) => kitRow(p, k)).join('')}</ul>
+        <h3 class="group-head">${esc(t('individual_skills'))} <span class="muted">(${soloSkills.length})</span></h3>
+        <ul class="card list">${soloSkills.map((k) => kitRow(p, k)).join('')}</ul>
       </div>`;
   }
   return `<ul class="card list">${report!.kits.map((k) => kitRow(p, k)).join('')}</ul>`;
@@ -237,12 +254,7 @@ function renderProject(p: Project): string {
   const total = report!.kits.length;
   const on = onKits(p).length;
   const warn = p.warnings.length
-    ? p.warnings
-        .map((w) => {
-          const isTip = w.code === 'cli_missing';
-          return `<div class="alert ${isTip ? 'info' : ''}" role="status">${isTip ? 'ℹ' : '⚠'} ${esc(msgText(w))}</div>`;
-        })
-        .join('')
+    ? p.warnings.map((w) => `<div class="alert" role="status">⚠ ${esc(msgText(w))}</div>`).join('')
     : '';
   const found = p.found.length
     ? `<p class="muted small found">${esc(t('found_in_project'))} ${p.found.map((f) => `<code>${esc(f)}</code>`).join(' ')}</p>`
@@ -264,17 +276,17 @@ function renderProject(p: Project): string {
   return `<header class="head">
       <div class="title-row"><span class="big-icon" aria-hidden="true">${projectIcon(p)}</span>
       <div><h1>${esc(p.name)}</h1>
-      <p class="muted small">${p.missing ? '' : `${esc(t('using', {on, total}))} · `}<span class="path">${esc(p.path)}</span></p></div></div>
+      <p class="muted small">${p.missing || !total ? '' : `${esc(t('using', {on, total}))} · `}<span class="path">${esc(p.path)}</span></p></div></div>
       <button class="btn" data-act="rescan" ${busy || p.missing ? 'disabled' : ''}>${esc(t('rescan_project'))}</button>
     </header>
-    ${warn}${found}${body}${rules}${alwaysOnBlock()}`;
+    ${warn}${found}${body}${rules}${pluginsBlock()}`;
 }
 
 function renderOutside(): string {
   const rows = report!.kits
     .map((k) => {
       const s = report!.outside[k.id];
-      return `<li class="kit"><span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo')}</span>
+      return `<li class="kit"><span class="kit-icon" aria-hidden="true">${esc(k.icon)}</span>
         <div class="kit-body"><strong>${esc(kitName(k))}</strong><div class="muted small">${esc(t(`why_${s?.why ?? 'unused'}`))}</div></div>
         <span class="state ${s?.on ? 'on' : ''}">${esc(t(s?.on ? 'st_on' : 'st_off'))}</span></li>`;
     })
@@ -282,8 +294,8 @@ function renderOutside(): string {
   return `<header class="head"><div class="title-row"><span class="big-icon" aria-hidden="true">💬</span>
       <div><h1>${esc(t('outside'))}</h1><p class="muted">${esc(t('outside_sub'))}</p></div></div></header>
     <div class="alert info">${esc(t('outside_info'))}</div>
-    <section><h2>${esc(t('loaded_now'))}</h2><ul class="card list">${rows}</ul></section>
-    ${alwaysOnBlock()}`;
+    ${rows ? `<section><h2>${esc(t('loaded_now'))}</h2><ul class="card list">${rows}</ul></section>` : ''}
+    ${pluginsBlock()}`;
 }
 
 function render() {

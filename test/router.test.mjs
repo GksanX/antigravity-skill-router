@@ -1,104 +1,137 @@
-// Integration tests against a throwaway GEMINI_HOME. Run: node --test test/
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
 import {pathToFileURL} from 'node:url';
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-router-test-'));
-process.env.GEMINI_HOME = home;
-const cfg = path.join(home, 'config');
-const w = (p, data) => {
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-router-test-'));
+process.env.GEMINI_HOME = tmp;
+const cfg = path.join(tmp, 'config');
+const mk = (p, text) => {
   fs.mkdirSync(path.dirname(p), {recursive: true});
-  fs.writeFileSync(p, typeof data === 'string' ? data : JSON.stringify(data));
+  if (text !== undefined) fs.writeFileSync(p, text);
 };
-const skill = (dir, name) => w(path.join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: x\n---\n`);
 
-// Plugins and personal Skills
-for (const s of ['cloudflare', 'wrangler', 'web-perf', 'workers-development']) skill(path.join(cfg, 'plugins/cloudflare/skills'), s);
-for (const s of ['firebase_basics', 'firebase_hosting_basics']) skill(path.join(cfg, 'plugins/firebase/skills'), s);
-for (const s of ['modern-web-guidance']) skill(path.join(cfg, 'plugins/modern-web-guidance-plugin/skills'), s);
-for (const s of ['notes-helper', 'video-director']) skill(path.join(cfg, 'skills'), s);
-w(path.join(cfg, 'skill-router/kits.json'), {kits: [
-  {id: 'video', skills: ['video-director'], detect: {nameKeywords: ['video'], files: ['*/production.json']}},
-  {id: 'everyday', skills: ['notes-helper'], detect: {always: true}},
-]});
+// Personal skills: 2 in a Kit, 1 in an always-on Kit, 1 ungrouped solo Skill
+mk(path.join(cfg, 'skills', 'video-director', 'SKILL.md'), '---\nname: video-director\ndescription: Plan video scripts.\n---\n');
+mk(path.join(cfg, 'skills', 'motion-studio', 'SKILL.md'), '---\nname: motion-studio\ndescription: Render 2.5D motion.\n---\n');
+mk(path.join(cfg, 'skills', 'disk-clean', 'SKILL.md'), '---\nname: disk-clean\ndescription: Clean caches.\n---\n');
+mk(path.join(cfg, 'skills', 'solo-notes', 'SKILL.md'), '---\nname: Solo Notes\ndescription: Take quick notes.\n---\n');
+
+// Installed Plugins (read-only status in report, never mutated)
+mk(path.join(cfg, 'plugins', 'cloudflare', 'plugin.json'), JSON.stringify({name: 'cloudflare', displayName: 'Cloudflare', description: 'CF'}));
+mk(path.join(cfg, 'plugins', 'caveman', 'plugin.json'), JSON.stringify({name: 'caveman', description: 'Terse'}));
+mk(path.join(cfg, 'config.json'), JSON.stringify({plugins: {cloudflare: {enabled: false}, caveman: {enabled: true}}}));
+
+// User Kits
+mk(
+  path.join(cfg, 'skill-router', 'kits.json'),
+  JSON.stringify({
+    kits: [
+      {
+        id: 'video',
+        icon: '🎬',
+        name: 'Video',
+        skills: ['video-director', 'motion-studio'],
+        detect: {files: ['production.json', '*/production.json'], dependencies: ['remotion']},
+      },
+      {
+        id: 'general',
+        icon: '🧹',
+        name: 'General',
+        skills: ['disk-clean'],
+        detect: {always: true},
+      },
+    ],
+  }),
+);
 
 // Projects
-const projects = path.join(home, 'projects');
-const web = path.join(projects, 'shop');
-w(path.join(web, 'wrangler.toml'), 'name = "shop"\nmain = "src/index.ts"\n');
-w(path.join(web, 'index.html'), '<!doctype html>');
-const film = path.join(projects, 'Pháp video');
-w(path.join(film, 'ep1', 'production.json'), '{}');
-const plain = path.join(projects, 'notes');
-fs.mkdirSync(plain, {recursive: true});
-let i = 0;
-for (const p of [web, film, plain]) {
-  w(path.join(cfg, 'projects', `p${i++}.json`), {id: `p${i}`, name: path.basename(p), projectResources: {folderUri: pathToFileURL(p).href}});
-}
+const projVideo = path.join(tmp, 'proj-video');
+const projPlain = path.join(tmp, 'proj-plain');
+const projMissing = path.join(tmp, 'proj-unmounted');
+mk(path.join(projVideo, 'production.json'), '{}');
+mk(path.join(projVideo, 'AGENTS.md'), '# rules\n');
+mk(path.join(projPlain, 'notes.md'), 'hi\n');
+// Nested .git repo inside projPlain with a production.json must NOT trigger video Kit for projPlain
+mk(path.join(projPlain, 'subrepo', '.git', 'HEAD'), 'ref: refs/heads/main\n');
+mk(path.join(projPlain, 'subrepo', 'production.json'), '{}');
+// Custom user exclude in projPlain must be preserved
+mk(path.join(projPlain, '.agents', 'skills.json'), JSON.stringify({exclude: ['my-custom-exclude']}));
 
-const r = await import('../lib/router.mjs');
+const reg = (id, name, p) =>
+  mk(path.join(cfg, 'projects', `${id}.json`), JSON.stringify({id, name, projectResources: {resources: [{folderUri: pathToFileURL(p).href}]}}));
+reg('p1', 'Video', projVideo);
+reg('p2', 'Plain', projPlain);
+reg('p3', 'Unmounted', projMissing);
 
-test('detects Kits per Project', () => {
-  const {kits} = r.loadKits();
-  const shop = r.effectiveKits(web, kits);
-  assert.ok(shop.cloudflare.on);
-  assert.ok(shop['modern-web-guidance'].on);
-  assert.ok(!shop.video.on);
-  assert.ok(shop.everyday.on);
-  const vid = r.effectiveKits(film, kits);
-  assert.ok(vid.video.on);
-  assert.ok(!vid.cloudflare.on);
+const router = await import('../lib/router.mjs');
+
+test('loads user Kits and surfaces ungrouped personal Skills automatically', () => {
+  const {kits, errors} = router.loadKits();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(kits.map((k) => [k.id, k.kind]), [
+    ['video', 'kit'],
+    ['general', 'kit'],
+    ['skill:solo-notes', 'skill'],
+  ]);
+  const solo = kits.find((k) => k.id === 'skill:solo-notes');
+  assert.equal(solo.name, 'Solo Notes');
+  assert.equal(solo.description, 'Take quick notes.');
 });
 
-test('sync writes global union and per-Project excludes, idempotently', () => {
-  const first = r.runSync(r.discoverProjects().map((p) => p.path));
-  assert.equal(first.global.status, 'UPDATED');
-  const global = JSON.parse(fs.readFileSync(path.join(cfg, 'skills.json'), 'utf8'));
-  assert.ok(global.entries.some((e) => e.path === 'plugins/cloudflare/skills' && e.include_only.includes('wrangler')));
-  const notes = JSON.parse(fs.readFileSync(path.join(plain, '.agents/skills.json'), 'utf8'));
-  assert.ok(notes.exclude.includes('cloudflare'));
-  assert.ok(notes.exclude.includes('video-director'));
-  assert.ok(!notes.exclude.includes('notes-helper'));
-  const again = r.runSync(r.discoverProjects().map((p) => p.path));
-  assert.ok([again.global, ...again.projects].every((x) => ['UNCHANGED', 'CLEAN_NONE'].includes(x.status)));
+test('detects Kits per Project and skips nested .git repos', () => {
+  const {kits} = router.loadKits();
+  const v = router.effectiveKits(projVideo, kits);
+  assert.equal(v.video.on, true);
+  assert.equal(v.general.on, true);
+  assert.equal(v['skill:solo-notes'].on, true);
+
+  const p = router.effectiveKits(projPlain, kits);
+  assert.equal(p.video.on, false);
+  assert.equal(p.general.on, true);
+  assert.equal(p['skill:solo-notes'].on, true);
 });
 
-test('manual pins win over auto detection', () => {
-  r.setOverride(plain, 'firebase', true);
-  r.runSync([plain]);
-  const notes = JSON.parse(fs.readFileSync(path.join(plain, '.agents/skills.json'), 'utf8'));
-  assert.ok(!notes.exclude.includes('firebase_basics'));
-  const global = JSON.parse(fs.readFileSync(path.join(cfg, 'skills.json'), 'utf8'));
-  assert.ok(global.entries.some((e) => e.path === 'plugins/firebase/skills'));
-  // The union grew, so other Projects were rewritten to hide the new Skill.
-  const shop = JSON.parse(fs.readFileSync(path.join(web, '.agents/skills.json'), 'utf8'));
-  assert.ok(shop.exclude.includes('firebase_basics'));
-  r.setOverride(plain, 'firebase', null);
-  r.runSync([plain]);
+test('sync writes only per-Project excludes, preserves custom excludes, never touches global skills.json', () => {
+  const s1 = router.runSync([projVideo, projPlain]);
+  assert.equal(fs.existsSync(path.join(cfg, 'skills.json')), false);
+
+  // projVideo uses all managed personal Skills -> no .agents/skills.json needed
+  assert.equal(s1.projects[0].status, 'CLEAN_NONE');
+  assert.equal(fs.existsSync(path.join(projVideo, '.agents', 'skills.json')), false);
+
+  // projPlain excludes video-director & motion-studio, preserves my-custom-exclude
+  const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
+  assert.deepEqual(plainCfg.exclude.sort(), ['motion-studio', 'my-custom-exclude', 'video-director']);
+
+  // Second run is idempotent
+  const s2 = router.runSync([projVideo, projPlain]);
+  assert.deepEqual(s2.projects.map((p) => p.status), ['CLEAN_NONE', 'UNCHANGED']);
 });
 
-test('unreachable Projects keep their Plugin Skills', () => {
-  const moved = web + '-offline';
-  fs.renameSync(web, moved);
-  try {
-    const s = r.runSync(r.discoverProjects().map((p) => p.path));
-    assert.ok(s.global.skills.includes('cloudflare'));
-    const rep = r.buildReport();
-    assert.ok(rep.notices.some((n) => n.code === 'projects_missing'));
-  } finally {
-    fs.renameSync(moved, web);
-  }
+test('manual pins win over auto detection for both Kits and individual personal Skills', () => {
+  router.setOverride(projPlain, 'video', true);
+  router.setOverride(projPlain, 'skill:solo-notes', false);
+  router.runSync([projPlain]);
+  const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
+  assert.deepEqual(plainCfg.exclude.sort(), ['my-custom-exclude', 'solo-notes']);
+
+  router.setOverride(projPlain, 'video', null);
+  router.setOverride(projPlain, 'skill:solo-notes', null);
+  router.runSync([projPlain]);
 });
 
-test('report lists Kits, notices and outside state', () => {
-  const rep = r.buildReport();
-  assert.equal(rep.projects.length, 3);
-  assert.ok(rep.kits.find((k) => k.id === 'video'));
-  assert.ok(rep.notices.some((n) => n.code === 'plugin_not_installed' && n.kit === 'chrome-devtools'));
-  assert.equal(rep.outside.everyday.why, 'personal');
+test('report lists Kits, Projects, read-only Plugin states, and missing-drive notice', () => {
+  const r = router.buildReport();
+  assert.equal(r.projects.length, 3);
+  assert.equal(r.projects.find((p) => p.name === 'Unmounted').missing, true);
+  assert.ok(r.notices.some((n) => n.code === 'projects_missing'));
+  assert.equal(r.plugins.length, 2);
+  assert.equal(r.plugins.find((p) => p.id === 'caveman').enabled, true);
+  assert.equal(r.plugins.find((p) => p.id === 'cloudflare').enabled, false);
+  assert.equal(r.outside.video.on, true);
 });
 
-test.after(() => fs.rmSync(home, {recursive: true, force: true}));
+test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));

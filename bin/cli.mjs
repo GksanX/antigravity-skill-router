@@ -38,6 +38,5 @@ if (flag('--json')) {
   const tag = dryRun ? '[DRY-RUN] ' : '';
   const row = (status, name, skills) =>
     console.log(`${tag}${status.padEnd(13)} | ${name.padEnd(28)} | ${skills.length ? skills.join(', ') : '-'}`);
-  row(summary.global.status, 'GLOBAL skills.json', summary.global.skills);
   for (const p of summary.projects) row(p.status, path.basename(p.path), p.skills);
 }
