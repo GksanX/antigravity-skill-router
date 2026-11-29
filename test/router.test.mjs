@@ -153,4 +153,21 @@ test('runReset cleanly reverts managed excludes while preserving custom excludes
   assert.deepEqual(plainCfg.exclude, ['my-custom-exclude']);
 });
 
+test('detects dependencies across Python, Rust, Go, and PHP manifests', () => {
+  const poly = path.join(tmp, 'proj-polyglot');
+  mk(path.join(poly, 'pyproject.toml'), '[project]\ndependencies = [\n  "fastapi>=0.110",\n  "scikit_learn==1.5"\n]\n');
+  mk(path.join(poly, 'requirements.txt'), '# comment\npandas>=2.0\n-r base.txt\n');
+  mk(path.join(poly, 'Cargo.toml'), '[dependencies]\ntokio = { version = "1", features = ["full"] }\nserde = "1"\n');
+  mk(path.join(poly, 'go.mod'), 'module example.com/app\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0\n)\n');
+  mk(path.join(poly, 'composer.json'), JSON.stringify({require: {'laravel/framework': '^11.0'}}));
+
+  const sig = router.scanSignals(poly);
+  for (const dep of ['fastapi', 'scikit-learn', 'pandas', 'tokio', 'serde', 'github.com/gin-gonic/gin', 'laravel/framework']) {
+    assert.ok(sig.deps.has(dep), `missing dep: ${dep}`);
+  }
+  assert.ok(sig.found.includes('pyproject.toml'));
+  assert.ok(sig.found.includes('Cargo.toml'));
+  assert.ok(sig.found.includes('go.mod'));
+});
+
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));

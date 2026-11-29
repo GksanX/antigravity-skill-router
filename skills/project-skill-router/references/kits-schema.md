@@ -39,7 +39,7 @@ Any personal Skill in `~/.gemini/config/skills/` that is not listed in any Kit a
 | :--- | :--- |
 | `always: true` | Always on. |
 | `files` | A top-level file or folder matches a glob (`*.ipynb`), or one level down (`notebooks/*.ipynb`, `*/production.json`). Nested `.git` repos are skipped. |
-| `dependencies` | `package.json` (root or `frontend`, `web`, `client`, `app`, `ui`, `functions`, `worker`, `workers`, `api`) lists a matching dependency. Globs allowed (`@remotion/*`). |
+| `dependencies` | A matching dependency is listed in `package.json`, `pyproject.toml`, `requirements.txt`, `Cargo.toml`, `go.mod`, or `composer.json` (root or standard subdirs). Globs allowed (`@remotion/*`, `django*`). |
 | `nameKeywords` | The Project folder name contains the keyword. |
 | `pathKeywords` | The full Project path contains the keyword. |
 | `topLevelKeywords` | A top-level file or folder name contains the keyword. |

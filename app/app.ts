@@ -209,14 +209,17 @@ function kitRow(p: Project, k: Kit): string {
   const s = p.kits[k.id];
   if (!s) return '';
   const mine = s.user !== null;
+  const solo = k.kind === 'skill';
   const activeSkills = s.on && s.skills.length ? s.skills : k.skills;
-  const skillPill = k.kind === 'kit' && activeSkills.length
+  const skillPill = !solo && activeSkills.length
     ? `<span class="skill-pill" title="${esc(activeSkills.join(', '))}">${esc(t('skill_count', {n: activeSkills.length}))}</span>`
     : '';
   const badge = mine
-    ? `<span class="badge mine">${esc(t('badge_manual'))}</span><button class="link" data-act="reset" data-kit="${esc(k.id)}">${esc(t('reset_auto'))}</button>`
-    : `<span class="badge">${esc(t('badge_auto'))}</span>`;
-  const autoNote = mine ? ` ${esc(t('if_auto', {state: t(s.auto ? 'state_on' : 'state_off')}))}` : '';
+    ? `<span class="badge mine">${esc(t('badge_manual'))}</span><button class="link" data-act="reset" data-kit="${esc(k.id)}">${esc(t(solo ? 'reset_default' : 'reset_auto'))}</button>`
+    : `<span class="badge">${esc(t(solo ? 'badge_default' : 'badge_auto'))}</span>`;
+  const reason = solo
+    ? t('reason_default')
+    : `${reasonText(s)}${mine ? ` ${t('if_auto', {state: t(s.auto ? 'state_on' : 'state_off')})}` : ''}`;
   const id = `sw-${k.id}`;
   const desc = kitDesc(k);
   return `<li class="kit ${s.on ? 'kit-on' : 'kit-off'}">
@@ -224,7 +227,7 @@ function kitRow(p: Project, k: Kit): string {
     <div class="kit-body">
       <div class="kit-title"><label for="${esc(id)}"><strong>${esc(kitName(k))}</strong></label>${skillPill}${badge}</div>
       ${desc ? `<div class="kit-desc">${esc(desc)}</div>` : ''}
-      <div class="kit-reason ${s.on ? 'on' : ''}" id="${esc(id)}-d"><span class="dot" aria-hidden="true"></span><span>${esc(reasonText(s))}${autoNote}</span></div>
+      <div class="kit-reason ${s.on ? 'on' : ''}" id="${esc(id)}-d"><span class="dot" aria-hidden="true"></span><span>${esc(reason)}</span></div>
     </div>
     <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(k.id)}"
       ${s.on ? 'checked' : ''} ${busy ? 'disabled' : ''} aria-describedby="${esc(id)}-d">
