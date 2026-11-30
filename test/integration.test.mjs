@@ -16,9 +16,13 @@ const mk = (p, text) => {
   if (text !== undefined) fs.writeFileSync(p, text);
 };
 
-// Seed personal skills, kits, and multiple projects (including large SVG logos so --report > 70 KB!)
+// Seed personal skills, installed plugins, kits, and multiple projects (including large SVG logos so --report > 70 KB!)
 mk(path.join(cfg, 'skills', 'alpha-skill', 'SKILL.md'), '---\nname: alpha-skill\ndescription: Alpha.\n---\n');
 mk(path.join(cfg, 'skills', 'beta-skill', 'SKILL.md'), '---\nname: beta-skill\ndescription: Beta.\n---\n');
+mk(path.join(cfg, 'plugins', 'caveman', 'plugin.json'), JSON.stringify({name: 'caveman', description: 'Terse'}));
+mk(path.join(cfg, 'plugins', 'cloudflare', 'plugin.json'), JSON.stringify({name: 'cloudflare', description: 'CF'}));
+mk(path.join(cfg, 'plugins', 'skill-router', 'plugin.json'), JSON.stringify({name: 'skill-router', description: 'Self'}));
+mk(path.join(cfg, 'config.json'), JSON.stringify({plugins: {caveman: {enabled: true}, cloudflare: {enabled: false}, 'skill-router': {enabled: true}}}));
 mk(
   path.join(cfg, 'skill-router', 'kits.json'),
   JSON.stringify({
@@ -34,7 +38,10 @@ const projects = [];
 for (let i = 1; i <= 4; i++) {
   const dir = path.join(tmp, `project-${i}`);
   mk(path.join(dir, 'readme.md'), `Project ${i}\n`);
-  if (i === 1) mk(path.join(dir, 'alpha.flag'), '1\n');
+  if (i === 1) {
+    mk(path.join(dir, 'alpha.flag'), '1\n');
+    mk(path.join(dir, 'AGENTS.md'), '# Project 1 rules\n');
+  }
   mk(path.join(dir, 'public', 'favicon.svg'), bigSvg);
   mk(
     path.join(cfg, 'projects', `p${i}.json`),
@@ -128,7 +135,10 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
 
     const tools = await rpc('tools/list');
     const names = tools.result.tools.map((t) => t.name);
-    for (const expected of ['skill_router', 'app_get_report', 'app_set_kit', 'app_reset_pins', 'app_set_ignored', 'app_rescan', 'app_reset_all']) {
+    for (const expected of [
+      'skill_router', 'app_get_report', 'app_set_kit', 'app_reset_pins',
+      'app_set_ignored', 'app_rescan', 'app_reset_all', 'app_read_file', 'app_save_kits',
+    ]) {
       assert.ok(names.includes(expected), `missing tool: ${expected}`);
     }
 
@@ -137,17 +147,40 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
     const resRead = await rpc('resources/read', {uri: 'ui://skill-router/app.html'});
     assert.match(resRead.result.contents[0].text, /<!doctype html>/i);
 
-    // Invalid kit ID is rejected cleanly
+    // Invalid kit, locked self-plugin, and globally-disabled plugin are all rejected cleanly
     const badKit = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'does-not-exist', value: 'on'}});
     assert.equal(badKit.result.isError, true);
+    const lockedPl = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'plugin:skill-router', value: 'off'}});
+    assert.equal(lockedPl.result.isError, true);
+    const disabledPl = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'plugin:cloudflare', value: 'on'}});
+    assert.equal(disabledPl.result.isError, true);
+
+    // Toggle enabled Plugin caveman OFF in project-2 -> writes .agents/plugins.json
+    const hidePl = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'plugin:caveman', value: 'off'}});
+    assert.equal(hidePl.result.structuredContent.projects.find((p) => p.path === projects[1]).plugins.caveman.on, false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(projects[1], '.agents', 'plugins.json'), 'utf8')).exclude, ['caveman']);
+
+    // Read allowlisted AGENTS.md & reject non-allowlisted file
+    const readRule = await rpc('tools/call', {name: 'app_read_file', arguments: {path: path.join(projects[0], 'AGENTS.md')}});
+    assert.equal(readRule.result.structuredContent.file.content, '# Project 1 rules\n');
+    const readDenied = await rpc('tools/call', {name: 'app_read_file', arguments: {path: path.join(projects[0], 'readme.md')}});
+    assert.equal(readDenied.result.isError, true);
+
+    // Save kits.json via app_save_kits
+    const kitsNow = JSON.parse(fs.readFileSync(path.join(cfg, 'skill-router', 'kits.json'), 'utf8'));
+    kitsNow.plugins = [];
+    const savedKits = await rpc('tools/call', {name: 'app_save_kits', arguments: {content: JSON.stringify(kitsNow, null, 2)}});
+    assert.equal(savedKits.result.structuredContent.note.code, 'kits_saved');
 
     // Pin alpha ON in project-2
     const pinned = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'alpha', value: 'on'}});
     assert.equal(pinned.result.structuredContent.projects.find((p) => p.path === projects[1]).kits.alpha.on, true);
 
-    // Reset pins on project-2
+    // Reset pins on project-2 (clears both kit and plugin pins!)
     const unpinned = await rpc('tools/call', {name: 'app_reset_pins', arguments: {project: projects[1]}});
     assert.equal(unpinned.result.structuredContent.projects.find((p) => p.path === projects[1]).kits.alpha.on, false);
+    assert.equal(unpinned.result.structuredContent.projects.find((p) => p.path === projects[1]).plugins.caveman.on, true);
+    assert.equal(fs.existsSync(path.join(projects[1], '.agents', 'plugins.json')), false);
 
     // Pause and resume project-2
     const paused = await rpc('tools/call', {name: 'app_set_ignored', arguments: {project: projects[1], ignored: true}});
@@ -163,6 +196,7 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
     assert.equal(resetAll.result.structuredContent.note.code, 'restored');
     for (const dir of projects) {
       assert.equal(fs.existsSync(path.join(dir, '.agents', 'skills.json')), false);
+      assert.equal(fs.existsSync(path.join(dir, '.agents', 'plugins.json')), false);
     }
   } finally {
     child.stdin.end();

@@ -20,10 +20,12 @@ mk(path.join(cfg, 'skills', 'script-writer', 'SKILL.md'), '---\nname: script-wri
 mk(path.join(cfg, 'skills', 'disk-clean', 'SKILL.md'), '---\nname: disk-clean\ndescription: Clean caches.\n---\n');
 mk(path.join(cfg, 'skills', 'solo-notes', 'SKILL.md'), '\uFEFF---\nname: "Solo Notes"\ndescription: "Take quick notes."\n---\n');
 
-// Installed Plugins (read-only status in report, never mutated)
+// Installed Plugins (caveman & wrangler-helper enabled globally, cloudflare disabled, skill-router locked)
 mk(path.join(cfg, 'plugins', 'cloudflare', 'plugin.json'), JSON.stringify({name: 'cloudflare', displayName: 'Cloudflare', description: 'CF'}));
 mk(path.join(cfg, 'plugins', 'caveman', 'plugin.json'), JSON.stringify({name: 'caveman', description: 'Terse'}));
-mk(path.join(cfg, 'config.json'), JSON.stringify({plugins: {cloudflare: {enabled: false}, caveman: {enabled: true}}}));
+mk(path.join(cfg, 'plugins', 'wrangler-helper', 'plugin.json'), JSON.stringify({name: 'wrangler-helper', description: 'Workers'}));
+mk(path.join(cfg, 'plugins', 'skill-router', 'plugin.json'), JSON.stringify({name: 'skill-router', description: 'Self'}));
+mk(path.join(cfg, 'config.json'), JSON.stringify({plugins: {cloudflare: {enabled: false}, caveman: {enabled: true}, 'wrangler-helper': {enabled: true}, 'skill-router': {enabled: true}}}));
 
 // User Kits — intentionally place `writing` (withKits: ['video']) BEFORE `video` to verify order independence,
 // and include a missing skill name in `video` plus an empty Kit with only missing skills.
@@ -58,6 +60,12 @@ mk(
         name: 'Empty Kit',
         skills: ['not-installed-yet'],
         detect: {always: true},
+      },
+    ],
+    plugins: [
+      {
+        id: 'wrangler-helper',
+        detect: {files: ['wrangler.toml'], withKits: ['video']},
       },
     ],
   }),
@@ -286,6 +294,47 @@ test('detects app icons from standard paths & index.html, blocks traversal, and 
   const huge = path.join(tmp, 'proj-huge-icon');
   mk(path.join(huge, 'icon.png'), Buffer.alloc(60000, 1));
   assert.equal(router.projectLogo(huge), null);
+});
+
+test('routes globally-enabled Plugins per Project via .agents/plugins.json and reverts cleanly', () => {
+  // projPlain has no wrangler.toml and video kit is off -> wrangler-helper auto-excluded via .agents/plugins.json
+  // caveman has no rule -> default ON; skill-router is locked ON; cloudflare is disabled globally so untouched
+  router.runSync([projVideo, projPlain]);
+  assert.equal(fs.existsSync(path.join(projVideo, '.agents', 'plugins.json')), false);
+  let plainPlugins = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'plugins.json'), 'utf8'));
+  assert.deepEqual(plainPlugins.exclude, ['wrangler-helper']);
+
+  // Preserve custom user exclude in plugins.json while toggling caveman OFF per Project
+  fs.writeFileSync(
+    path.join(projPlain, '.agents', 'plugins.json'),
+    JSON.stringify({exclude: ['wrangler-helper', 'my-custom-plugin-exclude']}),
+  );
+  router.setOverride(projPlain, 'plugin:caveman', false);
+  router.runSync([projPlain]);
+  plainPlugins = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'plugins.json'), 'utf8'));
+  assert.deepEqual(plainPlugins.exclude.sort(), ['caveman', 'my-custom-plugin-exclude', 'wrangler-helper']);
+
+  // Reset reverts managed plugin excludes while preserving custom exclude
+  router.runReset([projPlain], {clearOverrides: true});
+  plainPlugins = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'plugins.json'), 'utf8'));
+  assert.deepEqual(plainPlugins.exclude, ['my-custom-plugin-exclude']);
+  // Clean up test custom plugins.json
+  fs.unlinkSync(path.join(projPlain, '.agents', 'plugins.json'));
+});
+
+test('readAllowedFile & saveKitsFile enforce strict allowlist and validate JSON', () => {
+  const ruleFile = router.readAllowedFile(path.join(projVideo, 'AGENTS.md'));
+  assert.equal(ruleFile.editable, false);
+  assert.equal(ruleFile.content, '# rules\n');
+
+  const kitsFile = router.readAllowedFile(router.USER_KITS_JSON);
+  assert.equal(kitsFile.editable, true);
+  assert.ok(kitsFile.content.includes('wrangler-helper'));
+
+  assert.throws(() => router.readAllowedFile(path.join(projPlain, 'notes.md')), /Only kits\.json/);
+  assert.throws(() => router.readAllowedFile('/etc/passwd'), /Only kits\.json/);
+  assert.throws(() => router.saveKitsFile('{bad json'), /Invalid JSON/);
+  assert.throws(() => router.saveKitsFile('[]'), /JSON object/);
 });
 
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));

@@ -17,11 +17,20 @@ File: `~/.gemini/config/skill-router/kits.json`
         "nameKeywords": ["data"]
       }
     }
+  ],
+  "plugins": [
+    {
+      "id": "cloudflare",
+      "detect": {
+        "files": ["wrangler.toml", "wrangler.jsonc"],
+        "dependencies": ["wrangler", "@cloudflare/*"]
+      }
+    }
   ]
 }
 ```
 
-## Kit fields
+## Kit fields (`kits[]`)
 
 | Field | Required | Meaning |
 | :--- | :--- | :--- |
@@ -32,6 +41,15 @@ File: `~/.gemini/config/skill-router/kits.json`
 | `detect` | no | Rules below. The Kit turns on automatically when any rule matches. |
 
 Any personal Skill in `~/.gemini/config/skills/` that is not listed in any Kit automatically appears in the panel as an individual toggle (default on).
+
+## Plugin rules (`plugins[]`, optional)
+
+| Field | Required | Meaning |
+| :--- | :--- | :--- |
+| `id` | yes | Plugin directory name under `~/.gemini/config/plugins/` (e.g. `cloudflare`, `firebase`). |
+| `detect` | yes | Same rule schema below. Applies only when the Plugin is enabled globally in Settings -> Customizations -> Plugins; non-matching Projects exclude the Plugin via `<project>/.agents/plugins.json`. |
+
+Any globally-enabled Plugin not listed in `plugins[]` defaults to ON and can still be toggled off or on per Project in the panel.
 
 ## `detect` rules
 

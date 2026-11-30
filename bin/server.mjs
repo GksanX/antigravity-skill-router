@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Skill Router MCP App server (stdio, newline-delimited JSON-RPC 2.0).
 // One tool the model and the sidebar can open, plus app-only tools the panel
-// calls to read the report, pin Kits per Project, pause/resume, rescan, and reset.
+// calls to read the report, pin Kits/Skills/Plugins per Project, inspect Rule
+// files, edit kits.json, pause/resume, rescan, and reset.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -12,10 +13,13 @@ import {
   clearOverrides,
   discoverProjects,
   isRegistered,
+  listInstalledPlugins,
   loadKits,
   pluginLogoOrigins,
+  readAllowedFile,
   runReset,
   runSync,
+  saveKitsFile,
   setOverride,
   setProjectIgnored,
 } from '../lib/router.mjs';
@@ -42,7 +46,7 @@ const TOOLS = [
     name: 'skill_router',
     title: 'Skill Router',
     description:
-      'Open the Skill Router panel: shows which personal Skills and Kits each Antigravity Project loads and lets the user toggle them per Project.',
+      'Open the Skill Router panel: shows which personal Skills, Kits, and Antigravity Plugins each Project loads and lets the user toggle them per Project.',
     inputSchema: {type: 'object', properties: {project: {type: 'string', description: 'Optional Project path to focus.'}}},
     _meta: PANE_META,
   },
@@ -54,7 +58,7 @@ const TOOLS = [
   },
   {
     name: 'app_set_kit',
-    description: 'Panel only: pin a Kit or personal Skill on/off for one Project, or return it to auto/default.',
+    description: 'Panel only: pin a Kit, personal Skill, or enabled Plugin (`plugin:<id>`) on/off for one Project, or return it to auto/default.',
     inputSchema: {
       type: 'object',
       required: ['project', 'kit', 'value'],
@@ -68,7 +72,7 @@ const TOOLS = [
   },
   {
     name: 'app_reset_pins',
-    description: 'Panel only: clear all manual pins for one Project and re-sync.',
+    description: 'Panel only: clear all manual pins (Skills, Kits, and Plugins) for one Project and re-sync.',
     inputSchema: {
       type: 'object',
       required: ['project'],
@@ -88,7 +92,7 @@ const TOOLS = [
   },
   {
     name: 'app_rescan',
-    description: 'Panel only: rescan one Project (or all) and rewrite skills.json files.',
+    description: 'Panel only: rescan one Project (or all) and rewrite skills.json / plugins.json files.',
     inputSchema: {type: 'object', properties: {project: {type: 'string'}}},
     _meta: APP_ONLY,
   },
@@ -96,6 +100,26 @@ const TOOLS = [
     name: 'app_reset_all',
     description: 'Panel only: cleanly remove Skill Router managed excludes from every Project to restore Antigravity defaults.',
     inputSchema: {type: 'object', properties: {clearOverrides: {type: 'boolean'}}},
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_read_file',
+    description: 'Panel only: read an allowlisted file (kits.json or a Project Rule file) for the in-panel viewer.',
+    inputSchema: {
+      type: 'object',
+      required: ['path'],
+      properties: {path: {type: 'string'}},
+    },
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_save_kits',
+    description: 'Panel only: validate and save ~/.gemini/config/skill-router/kits.json, then re-sync all Projects.',
+    inputSchema: {
+      type: 'object',
+      required: ['content'],
+      properties: {content: {type: 'string'}},
+    },
     _meta: APP_ONLY,
   },
 ];
@@ -107,11 +131,16 @@ function summarize(report) {
     if (p.missing) return `- ${p.name}: folder not reachable`;
     if (p.ignored) return `- ${p.name}: routing paused (all ${p.totalSkillCount} personal Skills)`;
     const on = report.kits.filter((k) => p.kits[k.id]?.on).map((k) => (typeof k.name === 'string' ? k.name : k.name.en || k.id));
-    const pinned = report.kits.filter((k) => p.kits[k.id]?.user !== null && p.kits[k.id]?.user !== undefined).map((k) => k.id);
+    const pinnedKits = report.kits.filter((k) => p.kits[k.id]?.user !== null && p.kits[k.id]?.user !== undefined).map((k) => k.id);
+    const hiddenPlugins = report.plugins.filter((pl) => pl.enabled && p.plugins?.[pl.id]?.on === false).map((pl) => pl.id);
     const counts = p.totalSkillCount ? ` [${p.activeSkillCount}/${p.totalSkillCount} Skills]` : '';
-    return `- ${p.name}${counts}: ${on.join(', ') || 'base Skills only'}${pinned.length ? ` (pinned: ${pinned.join(', ')})` : ''}`;
+    const extra = [
+      pinnedKits.length ? `pinned: ${pinnedKits.join(', ')}` : '',
+      hiddenPlugins.length ? `hidden Plugins: ${hiddenPlugins.join(', ')}` : '',
+    ].filter(Boolean);
+    return `- ${p.name}${counts}: ${on.join(', ') || 'base Skills only'}${extra.length ? ` (${extra.join('; ')})` : ''}`;
   });
-  let text = `Personal Skills & Kits per Project:\n${lines.join('\n') || '(no registered Projects)'}`;
+  let text = `Personal Skills, Kits & Plugins per Project:\n${lines.join('\n') || '(no registered Projects)'}`;
   if (report.notices.length) text += `\n\nNotices: ${report.notices.map((n) => n.code).join(', ')}`;
   return text;
 }
@@ -126,6 +155,21 @@ function requireProject(p) {
   return root;
 }
 
+function validateTargetItem(itemId, value) {
+  if (value === null) return; // Always allow clearing stale pins
+  if (itemId.startsWith('plugin:')) {
+    const pid = itemId.slice('plugin:'.length);
+    const plugin = listInstalledPlugins().find((p) => p.id === pid);
+    if (!plugin) throw new Error(`Unknown Plugin: ${pid}`);
+    if (plugin.locked) throw new Error(`Plugin "${pid}" cannot be excluded per Project.`);
+    if (!plugin.enabled) throw new Error(`Plugin "${pid}" is disabled globally in Settings.`);
+    return;
+  }
+  if (!loadKits().kits.some((k) => k.id === itemId)) {
+    throw new Error(`Unknown Kit: ${itemId}`);
+  }
+}
+
 function callTool(name, args = {}) {
   if (name === 'skill_router' || name === 'app_get_report') {
     const report = buildReport();
@@ -134,13 +178,11 @@ function callTool(name, args = {}) {
   }
   if (name === 'app_set_kit') {
     const root = requireProject(args.project);
-    const kitId = String(args.kit || '');
+    const itemId = String(args.kit || '');
     const value = {on: true, off: false, auto: null}[args.value];
     if (value === undefined) throw new Error('value must be on, off or auto');
-    if (value !== null && !loadKits().kits.some((k) => k.id === kitId)) {
-      throw new Error(`Unknown Kit: ${kitId}`);
-    }
-    setOverride(root, kitId, value);
+    validateTargetItem(itemId, value);
+    setOverride(root, itemId, value);
     const s = runSync([root]);
     return result(buildReport(), {code: 'saved', status: s.projects[0]?.status});
   }
@@ -168,6 +210,20 @@ function callTool(name, args = {}) {
     const s = runReset(targets, {clearOverrides: clear});
     const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
     return result(buildReport(), {code: 'restored', count: targets.length, changed});
+  }
+  if (name === 'app_read_file') {
+    const file = readAllowedFile(args.path);
+    return {
+      content: [{type: 'text', text: `${file.name} (${file.size} bytes)`}],
+      structuredContent: {file},
+    };
+  }
+  if (name === 'app_save_kits') {
+    saveKitsFile(args.content);
+    const targets = discoverProjects().map((p) => p.path);
+    const s = runSync(targets);
+    const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
+    return result(buildReport(), {code: 'kits_saved', count: targets.length, changed});
   }
   throw new Error(`Unknown tool: ${name}`);
 }

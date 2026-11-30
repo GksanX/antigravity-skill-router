@@ -1,8 +1,8 @@
 {
   "name": "skill-router",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Route personal Skills (~/.gemini/config/skills/) per Antigravity Project via Kits and switches — without conflicting with global Plugins.",
+  "description": "Route personal Skills and globally-enabled Plugins per Antigravity Project via native .agents/skills.json and .agents/plugins.json.",
   "type": "module",
   "license": "MIT",
   "engines": {"node": ">=18"},

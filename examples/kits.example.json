@@ -42,5 +42,21 @@
       "skills": ["prompt-helper"],
       "detect": {"always": true}
     }
+  ],
+  "plugins": [
+    {
+      "id": "cloudflare",
+      "detect": {
+        "files": ["wrangler.toml", "wrangler.jsonc", "wrangler.json", "*/wrangler.toml"],
+        "dependencies": ["wrangler", "@cloudflare/*"]
+      }
+    },
+    {
+      "id": "firebase",
+      "detect": {
+        "files": ["firebase.json", ".firebaserc"],
+        "dependencies": ["firebase", "firebase-admin", "firebase-functions"]
+      }
+    }
   ]
 }

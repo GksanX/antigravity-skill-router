@@ -1,8 +1,8 @@
 {
   "name": "skill-router",
   "displayName": "Skill Router",
-  "version": "0.3.0",
-  "description": "Route your personal Skills (~/.gemini/config/skills/) per Antigravity Project via Kits and switches — without conflicting with global Plugins.",
+  "version": "0.4.0",
+  "description": "Route personal Skills and globally-enabled Plugins per Antigravity Project via native .agents/skills.json and .agents/plugins.json — with zero conflict with global Settings.",
   "logo": "assets/logo.svg",
   "author": {"name": "GksanX", "url": "https://github.com/GksanX"},
   "suggestedPrompts": [

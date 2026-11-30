@@ -18,12 +18,20 @@ type KitState = {
   on: boolean; auto: boolean; user: boolean | null; empty?: boolean;
   signals: string[]; looksFor: string[]; skills: string[];
 };
+type PluginState = {
+  on: boolean; auto: boolean; user: boolean | null; locked: boolean;
+  globallyEnabled: boolean; hasRule: boolean; signals: string[]; looksFor: string[];
+};
 type Rule = {file: string; path: string; size: number};
 type Msg = {code: string; [k: string]: unknown};
-type PluginInfo = {id: string; name: string; description: string; logo?: string | null; enabled: boolean};
+type PluginInfo = {
+  id: string; name: string; description: string; logo?: string | null;
+  enabled: boolean; locked?: boolean; hasRule?: boolean;
+};
 type Project = {
   id: string; name: string; path: string; logo?: string | null; ignored: boolean; missing: boolean;
-  kits: Record<string, KitState>; activeSkillCount: number; totalSkillCount: number;
+  kits: Record<string, KitState>; plugins?: Record<string, PluginState>;
+  activeSkillCount: number; totalSkillCount: number;
   found: string[]; rules: Rule[]; warnings: Msg[];
 };
 type Report = {
@@ -34,9 +42,13 @@ type Report = {
   notices: Msg[]; paths: {overrides: string; kits: string; personalSkills: string};
   focus?: string; note?: Msg | null;
 };
+type OpenedFile = {
+  path: string; name: string; editable: boolean; exists: boolean;
+  size: number; truncated: boolean; content: string;
+};
 type View = {kind: 'overview'} | {kind: 'outside'} | {kind: 'project'; path: string};
 
-const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.3.0';
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.4.0';
 const app = new App({name: 'Skill Router', version: APP_VERSION}, {});
 
 let report: Report | null = null;
@@ -50,6 +62,9 @@ let pluginsOpen = false;
 let confirmRestore = false;
 let projectQuery = '';
 let kitQuery = '';
+let modalFile: OpenedFile | null = null;
+let modalError = '';
+let canOpenAuxPane = false;
 const expandedKits = new Set<string>();
 
 // ---------- i18n ----------
@@ -64,9 +79,17 @@ function pickText(v: Text | undefined): string {
   return v[locale] ?? v[locale.split('-')[0]] ?? v.en ?? Object.values(v)[0] ?? '';
 }
 const kitById = (id: string) => report?.kits.find((k) => k.id === id);
+const pluginById = (id: string) => report?.plugins.find((p) => p.id === id);
 const kitName = (k: Kit | undefined) => (k ? pickText(k.name) : '');
 const kitDesc = (k: Kit) => pickText(k.description);
 const list = (items: unknown[]) => items.map(String).join(', ');
+function itemDisplayName(itemId: string): string {
+  if (itemId.startsWith('plugin:')) {
+    const pid = itemId.slice('plugin:'.length);
+    return pluginById(pid)?.name || pid;
+  }
+  return kitName(kitById(itemId)) || itemId;
+}
 function setLocale(tag: string | undefined) {
   locale = resolveLocale(tag);
   dict = LOCALES[locale];
@@ -99,6 +122,11 @@ function sortedProjects(): Project[] {
 function onKits(p: Project): Kit[] {
   return (report?.kits ?? []).filter((k) => p.kits[k.id]?.on);
 }
+function pinnedCount(p: Project): number {
+  const kitPins = Object.values(p.kits).filter((k) => k.user !== null).length;
+  const pluginPins = Object.values(p.plugins ?? {}).filter((pl) => pl.user !== null).length;
+  return kitPins + pluginPins;
+}
 function projectIcon(p: Project): string {
   if (p.missing) return '⚠️';
   if (p.ignored) return '⏸️';
@@ -113,7 +141,7 @@ function signalText(s: string): string {
   const key = {path: 'sig_path', folder: 'sig_folder', 'file name': 'sig_file'}[m[1]]!;
   return t(key, {kw: m[2]});
 }
-function reasonText(s: KitState): string {
+function reasonText(s: {empty?: boolean; auto: boolean; signals: string[]; looksFor: string[]}): string {
   if (s.empty) return t('kit_empty_hint');
   if (s.auto || s.signals.length) {
     if (s.signals.includes('always')) return t('reason_always');
@@ -166,8 +194,76 @@ function renderNav() {
   sel.value = view.kind === 'project' ? `p:${view.path}` : view.kind;
 }
 
-function pluginsBlock(): string {
+function pluginSwitchRow(pl: PluginInfo, ps: PluginState): string {
+  const itemKey = `plugin:${pl.id}`;
+  const id = `sw-pl-${pl.id}`;
+  const mine = ps.user !== null;
+  const disabled = busy || ps.locked || !ps.globallyEnabled;
+
+  let badge: string;
+  if (ps.locked) {
+    badge = `<span class="badge">${esc(t('badge_required'))}</span>`;
+  } else if (!ps.globallyEnabled) {
+    badge = `<span class="badge">${esc(t('badge_global_off'))}</span>`;
+  } else if (mine) {
+    badge = `<span class="badge mine">${esc(t('badge_manual'))}</span><button type="button" class="link" data-act="reset" data-kit="${esc(itemKey)}">${esc(t(ps.hasRule ? 'reset_auto' : 'reset_default'))}</button>`;
+  } else {
+    badge = `<span class="badge">${esc(t(ps.hasRule ? 'badge_auto' : 'badge_default'))}</span>`;
+  }
+
+  let reason: string;
+  if (!ps.globallyEnabled) {
+    reason = t('plugin_global_off_hint');
+  } else if (ps.locked) {
+    reason = t('reason_always');
+  } else if (ps.hasRule) {
+    reason = `${reasonText(ps)}${mine ? ` ${t('if_auto', {state: t(ps.auto ? 'state_on' : 'state_off')})}` : ''}`;
+  } else {
+    reason = t('plugin_default_reason');
+  }
+
+  return `<li class="kit ${ps.on ? 'kit-on' : 'kit-off'}">
+    <span class="kit-icon" aria-hidden="true">${renderIcon(pl.logo, '🔌', 'kit-logo')}</span>
+    <div class="kit-body">
+      <div class="kit-title"><label for="${esc(id)}"><strong>${esc(pl.name)}</strong></label>${badge}</div>
+      ${pl.description ? `<div class="kit-desc">${esc(pl.description)}</div>` : ''}
+      <div class="kit-reason ${ps.on ? 'on' : ''}" id="${esc(id)}-d"><span class="dot" aria-hidden="true"></span><span>${esc(reason)}</span></div>
+    </div>
+    <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(itemKey)}"
+      ${ps.on ? 'checked' : ''} ${disabled ? 'disabled' : ''} aria-describedby="${esc(id)}-d">
+  </li>`;
+}
+
+function pluginsBlock(project: Project | null = null): string {
   const plugins = report?.plugins ?? [];
+  if (project && !project.missing && !project.ignored) {
+    const activeCount = plugins.filter((pl) => project.plugins?.[pl.id]?.on).length;
+    const rows = plugins
+      .map((pl) => {
+        const ps = project.plugins?.[pl.id] ?? {
+          on: pl.enabled, auto: pl.enabled, user: null, locked: Boolean(pl.locked),
+          globallyEnabled: pl.enabled, hasRule: Boolean(pl.hasRule), signals: [], looksFor: [],
+        };
+        return pluginSwitchRow(pl, ps);
+      })
+      .join('');
+    return `<details class="card always"${pluginsOpen ? ' open' : ''}>
+      <summary><strong>${esc(t('always_on'))}</strong> <span class="badge">${esc(t('plugins_count', {on: activeCount, total: plugins.length}))}</span> <span class="muted">${esc(t('plugins_project_sub'))}</span></summary>
+      <p class="muted small">${esc(t('plugins_project_hint'))}</p>
+      <ul class="list always-switches">
+        <li class="kit kit-on">
+          <span class="kit-icon" aria-hidden="true">✨</span>
+          <div class="kit-body">
+            <div class="kit-title"><strong>${esc(t('builtin_tools'))}</strong><span class="badge">${esc(t('badge_required'))}</span></div>
+            <div class="kit-desc">${esc(t('builtin_tools_desc'))}</div>
+          </div>
+          <span class="state on">${esc(t('st_on'))}</span>
+        </li>
+        ${rows}
+      </ul>
+    </details>`;
+  }
+
   const enabledCount = plugins.filter((p) => p.enabled).length;
   const rows = plugins
     .map(
@@ -199,7 +295,7 @@ function renderProjectCards(): string {
   const cards = filtered
     .map((p) => {
       const on = onKits(p);
-      const pinned = Object.values(p.kits).filter((k) => k.user !== null).length;
+      const pinned = pinnedCount(p);
       const visibleChips = on.slice(0, 4);
       const extraChips = on.length - visibleChips.length;
       const chips = p.missing
@@ -253,9 +349,7 @@ function renderOverview(): string {
   const filterBox = report!.projects.length > 6
     ? `<input type="search" id="project-filter" class="filter-input" value="${esc(projectQuery)}" placeholder="${esc(t('filter_projects'))}" aria-label="${esc(t('filter_projects'))}">`
     : '';
-  const kitsBtn = report!.hasKitsFile
-    ? `<button class="btn subtle" data-act="open" data-path="${esc(report!.paths.kits)}">⚙ ${esc(t('open_kits_file'))}</button>`
-    : '';
+  const kitsBtn = `<button class="btn subtle" data-act="open" data-path="${esc(report!.paths.kits)}">⚙ ${esc(t('open_kits_file'))}</button>`;
   return `<header class="head">
       <div><h1>${esc(t('overview'))}</h1><p class="muted">${esc(t('overview_intro'))}</p></div>
       <div class="head-actions">${kitsBtn}<button class="btn" data-act="rescan-all" ${busy ? 'disabled' : ''}>${esc(t('rescan_all'))}</button></div>
@@ -266,7 +360,7 @@ function renderOverview(): string {
     </div>
     ${notices}${emptyNote}
     <div id="overview-grid">${renderProjectCards()}</div>
-    ${pluginsBlock()}
+    ${pluginsBlock(null)}
     ${restoreFooter()}`;
 }
 
@@ -340,7 +434,7 @@ function renderKitGroups(p: Project): string {
 function renderProject(p: Project): string {
   const groupedKits = report!.kits.filter((k) => k.kind === 'kit');
   const kitsOn = groupedKits.filter((k) => p.kits[k.id]?.on).length;
-  const pinned = Object.values(p.kits).filter((k) => k.user !== null).length;
+  const pinned = pinnedCount(p);
   const usage = p.missing || !p.totalSkillCount
     ? ''
     : p.ignored
@@ -385,9 +479,7 @@ function renderProject(p: Project): string {
     const filterBox = report!.kits.length > 6
       ? `<input type="search" id="kit-filter" class="filter-input" value="${esc(kitQuery)}" placeholder="${esc(t('filter_kits'))}" aria-label="${esc(t('filter_kits'))}">`
       : '';
-    const kitsBtn = report!.hasKitsFile
-      ? `<button type="button" class="btn subtle" data-act="open" data-path="${esc(report!.paths.kits)}">⚙ ${esc(t('open_kits_file'))}</button>`
-      : '';
+    const kitsBtn = `<button type="button" class="btn subtle" data-act="open" data-path="${esc(report!.paths.kits)}">⚙ ${esc(t('open_kits_file'))}</button>`;
     body = `<section class="kits-sec">
         <div class="sec-bar">
           <div class="sec-head"><h2>${esc(t('kits_for_project'))}</h2><p class="muted small sec-hint">ℹ ${esc(t('switch_hint'))}</p></div>
@@ -403,7 +495,7 @@ function renderProject(p: Project): string {
       <p class="muted small">${esc(usage)}<span class="path">${esc(p.path)}</span></p></div></div>
       <div class="head-actions">${headerActions.join('')}</div>
     </header>
-    ${warn}${found}${body}${rules}${pluginsBlock()}`;
+    ${warn}${found}${body}${rules}${pluginsBlock(p)}`;
 }
 
 function renderOutside(): string {
@@ -428,7 +520,47 @@ function renderOutside(): string {
       <div><h1>${esc(t('outside'))}</h1><p class="muted">${esc(t('outside_sub'))}</p></div></div></header>
     <div class="alert info"><span>${esc(t('outside_info'))}</span></div>
     ${rows ? `<section><h2>${esc(t('loaded_now'))}</h2><ul class="card list">${rows}</ul></section>` : ''}
-    ${pluginsBlock()}`;
+    ${pluginsBlock(null)}`;
+}
+
+function renderModal() {
+  const root = $('#modal-root');
+  if (!modalFile) {
+    root.hidden = true;
+    root.innerHTML = '';
+    return;
+  }
+  const f = modalFile;
+  const ideBtn = canOpenAuxPane
+    ? `<button type="button" class="btn subtle" data-act="open-ide" data-path="${esc(f.path)}">${esc(t('open_in_ide'))}</button>`
+    : '';
+  const body = f.editable
+    ? `${modalError ? `<div class="alert danger" role="alert"><span>⚠ ${esc(modalError)}</span></div>` : ''}
+       <textarea id="file-editor" class="file-editor" spellcheck="false" aria-label="${esc(f.name)}">${esc(f.content)}</textarea>`
+    : `${f.truncated ? `<div class="alert info"><span>ℹ ${esc(t('file_truncated'))}</span></div>` : ''}
+       <pre class="file-pre">${esc(f.content)}</pre>`;
+  const foot = f.editable
+    ? `<div class="modal-foot">
+         <button type="button" class="btn subtle" data-act="close-modal" ${busy ? 'disabled' : ''}>${esc(t('cancel'))}</button>
+         <button type="button" class="btn primary" id="btn-save-kits" data-act="save-kits" ${busy ? 'disabled' : ''}>${esc(t('save_apply'))}</button>
+       </div>`
+    : '';
+  root.hidden = false;
+  root.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+    <div class="modal-head">
+      <div class="modal-title">
+        <strong id="modal-heading">${esc(f.name)} <span class="muted small">(${esc(fmtSize(f.size))})</span></strong>
+        <span class="muted small path">${esc(f.path)}</span>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn subtle" data-act="copy-path" data-path="${esc(f.path)}">${esc(t('copy_path'))}</button>
+        ${ideBtn}
+        <button type="button" class="btn subtle" id="btn-close-modal" data-act="close-modal" aria-label="${esc(t('close'))}">✕</button>
+      </div>
+    </div>
+    <div class="modal-body">${body}</div>
+    ${foot}
+  </div>`;
 }
 
 function render({resetScroll = false} = {}) {
@@ -454,7 +586,7 @@ function render({resetScroll = false} = {}) {
   main.innerHTML = html;
   main.scrollTop = resetScroll ? 0 : prevScroll;
 
-  if (!resetScroll && activeId) {
+  if (!resetScroll && activeId && !modalFile) {
     const restored = document.getElementById(activeId);
     if (restored) {
       restored.focus({preventScroll: true});
@@ -484,7 +616,7 @@ function toast(msg: string, undo: (() => void) | null = null) {
 
 // ---------- server calls ----------
 
-async function call(name: string, args: Record<string, unknown>): Promise<Report | null> {
+async function callRaw<T>(name: string, args: Record<string, unknown>): Promise<T | null> {
   try {
     const res = await app.callServerTool({name, arguments: args});
     if (res.isError) {
@@ -492,34 +624,42 @@ async function call(name: string, args: Record<string, unknown>): Promise<Report
       toast(text || t('error'));
       return null;
     }
-    return (res.structuredContent as Report) ?? null;
+    return (res.structuredContent as T) ?? null;
   } catch (e) {
     toast(`${t('error')}: ${(e as Error).message}`);
     return null;
   }
 }
 
-async function setKit(path: string, kit: string, value: 'on' | 'off' | 'auto', silent = false) {
+const call = (name: string, args: Record<string, unknown>) => callRaw<Report>(name, args);
+
+async function setKit(path: string, itemId: string, value: 'on' | 'off' | 'auto', silent = false) {
   if (busy) return;
-  const kitObj = kitById(kit);
-  const prev = report?.projects.find((x) => x.path === path)?.kits[kit];
-  const prevValue: 'on' | 'off' | 'auto' = prev?.user == null ? 'auto' : prev.user ? 'on' : 'off';
+  const isPlugin = itemId.startsWith('plugin:');
+  const proj = report?.projects.find((x) => x.path === path);
+  const prevUser = isPlugin
+    ? proj?.plugins?.[itemId.slice('plugin:'.length)]?.user
+    : proj?.kits[itemId]?.user;
+  const prevValue: 'on' | 'off' | 'auto' = prevUser == null ? 'auto' : prevUser ? 'on' : 'off';
+  const kitObj = isPlugin ? undefined : kitById(itemId);
+  const pluginObj = isPlugin ? pluginById(itemId.slice('plugin:'.length)) : undefined;
   busy = true;
   render();
   let ok = false;
   try {
-    const next = await call('app_set_kit', {project: path, kit, value});
+    const next = await call('app_set_kit', {project: path, kit: itemId, value});
     if (next) { report = next; ok = true; }
   } finally {
     busy = false;
     render();
   }
   if (silent || !ok) return;
-  const name = kitName(kitObj) || kit;
+  const name = itemDisplayName(itemId);
+  const usesDefault = isPlugin ? !pluginObj?.hasRule : kitObj?.kind === 'skill';
   const key = value === 'auto'
-    ? (kitObj?.kind === 'skill' ? 'toast_default' : 'toast_auto')
+    ? (usesDefault ? 'toast_default' : 'toast_auto')
     : value === 'on' ? 'toast_on' : 'toast_off';
-  toast(t(key, {kit: name}), () => void setKit(path, kit, prevValue, true));
+  toast(t(key, {kit: name}), () => void setKit(path, itemId, prevValue, true));
 }
 
 async function resetPins(path: string) {
@@ -596,12 +736,32 @@ async function loadInitial() {
   else if (!report) renderLoadError();
 }
 
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 function fileUri(p: string): string {
   const norm = p.replace(/\\/g, '/');
   return 'file://' + (norm.startsWith('/') ? '' : '/') + encodeURI(norm);
 }
 
-async function openFile(path: string) {
+async function openInIdeTab(path: string) {
   try {
     const res = await app.request(
       {method: 'com.google.antigravity/toggle-aux-pane', params: {tabType: 'fileView', uri: fileUri(path)}},
@@ -609,13 +769,63 @@ async function openFile(path: string) {
     );
     if (res?.isError) throw new Error('no pane');
   } catch {
-    try {
-      await navigator.clipboard.writeText(path);
-      toast(t('open_fallback'));
-    } catch {
-      toast(path);
-    }
+    const copied = await copyText(path);
+    toast(copied ? t('open_fallback') : path);
   }
+}
+
+async function openFile(path: string) {
+  if (busy) return;
+  const data = await callRaw<{file?: OpenedFile}>('app_read_file', {path});
+  if (!data?.file) return;
+  modalFile = data.file;
+  modalError = '';
+  renderModal();
+  const focusTarget = document.getElementById(modalFile.editable ? 'file-editor' : 'btn-close-modal');
+  focusTarget?.focus({preventScroll: true});
+}
+
+async function saveKitsFromModal() {
+  if (busy || !modalFile?.editable) return;
+  const editor = document.getElementById('file-editor') as HTMLTextAreaElement | null;
+  if (!editor) return;
+  const content = editor.value;
+  try {
+    const parsed = JSON.parse(content.replace(/^\uFEFF/, ''));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Top-level JSON must be an object.');
+    }
+  } catch (e) {
+    modalFile = {...modalFile, content};
+    modalError = (e as Error).message;
+    renderModal();
+    document.getElementById('file-editor')?.focus({preventScroll: true});
+    return;
+  }
+  busy = true;
+  modalError = '';
+  renderModal();
+  try {
+    const next = await call('app_save_kits', {content});
+    if (next) {
+      report = next;
+      modalFile = null;
+      renderModal();
+      render();
+      const n = next.note;
+      toast(n?.code === 'kits_saved' ? t('toast_kits_saved', {count: n.count, changed: n.changed}) : t('saved'));
+    }
+  } finally {
+    busy = false;
+    if (modalFile) renderModal();
+  }
+}
+
+function closeModal() {
+  if (!modalFile) return;
+  modalFile = null;
+  modalError = '';
+  renderModal();
 }
 
 // ---------- events ----------
@@ -631,7 +841,9 @@ function navigateTo(next: View) {
 }
 
 document.addEventListener('click', (e) => {
-  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-go],[data-act]');
+  const target = e.target as HTMLElement;
+  if (target.id === 'modal-root') return closeModal();
+  const el = target.closest<HTMLElement>('[data-go],[data-act]');
   if (!el) return;
   const go = el.dataset.go;
   if (go === 'overview') return navigateTo({kind: 'overview'});
@@ -647,6 +859,12 @@ document.addEventListener('click', (e) => {
   else if (act === 'rescan' && current) void rescan(current);
   else if (act === 'rescan-all') void rescan();
   else if (act === 'open' && el.dataset.path) void openFile(el.dataset.path);
+  else if (act === 'open-ide' && el.dataset.path) void openInIdeTab(el.dataset.path);
+  else if (act === 'copy-path' && el.dataset.path) {
+    void copyText(el.dataset.path).then((ok) => toast(ok ? t('path_copied') : el.dataset.path!));
+  }
+  else if (act === 'close-modal') closeModal();
+  else if (act === 'save-kits') void saveKitsFromModal();
   else if (act === 'retry') void loadInitial();
   else if (act === 'ask-restore') { confirmRestore = true; render(); }
   else if (act === 'cancel-restore') { confirmRestore = false; render(); }
@@ -655,6 +873,13 @@ document.addEventListener('click', (e) => {
     if (expandedKits.has(el.dataset.kit)) expandedKits.delete(el.dataset.kit);
     else expandedKits.add(el.dataset.kit);
     render();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && modalFile) {
+    e.preventDefault();
+    closeModal();
   }
 });
 
@@ -728,6 +953,7 @@ function applyContext(ctx: McpUiHostContext | undefined) {
   if (ctx.locale) {
     setLocale(ctx.locale);
     render();
+    if (modalFile) renderModal();
   }
 }
 
@@ -748,5 +974,6 @@ app.ontoolresult = (res) => receive(res.structuredContent);
 app.onhostcontextchanged = (ctx) => applyContext(ctx);
 
 await app.connect();
+canOpenAuxPane = Boolean(app.getHostCapabilities()?.message);
 applyContext(app.getHostContext());
 if (!report) await loadInitial();
