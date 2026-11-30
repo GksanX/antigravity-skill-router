@@ -4,7 +4,7 @@
 
 # Skill Router
 
-An [Antigravity](https://antigravity.google) Plugin that routes your **personal Skills** (`~/.gemini/config/skills/`) and **globally-enabled Plugins** (`~/.gemini/config/plugins/`) per Project via native `<project>/.agents/skills.json` and `<project>/.agents/plugins.json` — without touching global Antigravity settings.
+An [Antigravity](https://antigravity.google) Plugin that routes your **personal & shared Skills** (`~/.gemini/config/skills/`, `~/.gemini/config/skills.json`, `~/.agents/skills/`, and optional `skillDirs` in `kits.json`) and **globally-enabled Plugins** (`~/.gemini/config/plugins/`) per Project via native `<project>/.agents/skills.json` and `<project>/.agents/plugins.json` — without touching global Antigravity settings.
 
 Every Skill or Plugin loaded into a conversation adds instructions and tool schemas to the agent's context. Skill Router detects each Project's files and dependencies and writes native `.agents/skills.json` / `.agents/plugins.json` (`exclude`) so each Project loads only what it needs. Global Plugin master switches stay 100% managed by Antigravity **Settings → Customizations → Plugins**, with zero conflict.
 
@@ -14,11 +14,12 @@ Every Skill or Plugin loaded into a conversation adds instructions and tool sche
 
 - **Works out of the box (Zero surprise)**: Every personal Skill and globally-enabled Plugin defaults to ON (matching stock Antigravity) and is immediately toggleable per Project, even before creating `kits.json`.
 - **Smart Kits & Plugin Rules (`kits.json`)**: Group related personal Skills into Kits and add optional auto-detection rules for stack-specific Plugins (such as `cloudflare`, `firebase`, `android`) using declarative rules (`files` up to 3 levels deep, multi-ecosystem `dependencies` across npm/Python/Rust/Go/PHP, `nameKeywords`, `pathKeywords`, `topLevelKeywords`, `notKeywords`, order-independent `withKits`, `always`).
-- **Per-Project Plugin Routing (`.agents/plugins.json`)**: Hide any globally-enabled Plugin (Skills + MCP + Rules + Hooks) inside Projects that don't need it — without disabling the Plugin globally. Globally-disabled Plugins stay off until enabled in Settings.
+- **Per-Project Plugin & MCP Routing (`.agents/plugins.json`)**: Hide any globally-enabled Plugin (Skills + MCP + Rules + Hooks) inside Projects that don't need it — without disabling the Plugin globally. Standalone global MCP servers in `~/.gemini/config/mcp_config.json` are surfaced in the panel and can be converted 1-click into native mini-plugins (and restored anytime) so they toggle per Project without copying secrets into workspaces. Globally-disabled Plugins stay off until enabled in Settings.
 - **Interactive Panel** in the sidebar, the side pane `+` menu, or by asking the agent to open Skill Router:
   - Auto-detects light/dark Project, Plugin, Kit, and Skill icons (`favicon.*`, inline SVG `<link rel="icon">`, web app manifests, `package.json`/Tauri/Expo/`.directory`, `SKILL.md` frontmatter) with emoji fallback.
   - Shows active Skill counts, expandable Kits with per-Skill individual toggles, hover info popovers, search filtering, built-in **Project Rule viewer** (`AGENTS.md`, `.agents/rules/*.md`), and built-in **`kits.json` JSON editor** (works in both Global Sidebar and Side Pane!).
   - Always-visible **Reload** button, **in-panel language switcher** (12 languages + Auto, persisted in `prefs.json`), and light/dark theme sync.
+- **Flexible Agent Management (`skill_router_manage`)**: Ask the agent in natural language to optimize a Project's Skills/Plugins, batch-toggle items, edit `kits.json` / `skillDirs`, or wrap a standalone global MCP — handled safely through one lazy-loaded MCP tool without manual file editing.
 - **Auto sync** when a conversation starts in a Project (`SessionStart` hook).
 - **Safe writes, on-demand GitHub updates & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json` (cleaning up deleted Skills/Plugins while preserving custom `entries`/`inherits`/`exclude`), adds `.agents/skills.json` and `.agents/plugins.json` to `.git/info/exclude` (including git worktrees), includes an always-accessible **Updates** button (`git pull --ff-only` for Git installs + GitHub manifest check & link for non-Git installs, zero background network calls), and restores stock Antigravity defaults in one click or one CLI command.
 - Zero runtime dependencies. Linux, macOS and Windows. Node.js 18 or newer.
@@ -67,8 +68,8 @@ Click **⚙ kits.json** in the panel (or edit `~/.gemini/config/skill-router/kit
 
 ## How it works
 
-1. Skill Router reads your registered Antigravity Projects, your personal Skills (`~/.gemini/config/skills/`), your installed Plugins (`~/.gemini/config/plugins/`), and optional rules in `~/.gemini/config/skill-router/kits.json`.
-2. For each Project, it writes `<project>/.agents/skills.json` (and `<project>/.agents/plugins.json` when any globally-enabled Plugin is hidden) with an `exclude` list — or removes the file if nothing is excluded.
+1. Skill Router reads your registered Antigravity Projects, your personal & shared Skills (`~/.gemini/config/skills/`, read-only `~/.gemini/config/skills.json` `entries`/`inherits`, `~/.agents/skills/`, plus optional `skillDirs` in `kits.json`), your installed Plugins (`~/.gemini/config/plugins/`), and optional rules in `~/.gemini/config/skill-router/kits.json`.
+2. For each Project, it writes `<project>/.agents/skills.json` (with `exclude` for global Skills, plus managed `entries` for non-global shared folders like `~/.agents/skills/` when active) and `<project>/.agents/plugins.json` when any globally-enabled Plugin is hidden — or removes the file if nothing is needed.
 3. Manual pins live in `~/.gemini/config/skill-router/overrides.json`, and managed exclude tracking lives in `~/.gemini/config/skill-router/state.json`.
 4. Global `~/.gemini/config/skills.json` and `~/.gemini/config/config.json` are **never modified**.
 
@@ -87,6 +88,8 @@ Linux / macOS (on Windows PowerShell, replace `~/.gemini/config/plugins/skill-ro
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --all --dry-run
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --all
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --report
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --wrap-mcp chrome-devtools
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --unwrap-mcp chrome-devtools
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --check-update
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --update
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --reset --all --clear-overrides

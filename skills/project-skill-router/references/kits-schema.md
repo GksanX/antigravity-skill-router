@@ -4,6 +4,7 @@ File: `~/.gemini/config/skill-router/kits.json`
 
 ```json
 {
+  "skillDirs": ["~/team-skills"],
   "kits": [
     {
       "id": "data-science",
@@ -41,7 +42,11 @@ File: `~/.gemini/config/skill-router/kits.json`
 | `logo`, `logoDark` | no | Optional local image path (relative to `~/.gemini/config/skill-router/`, <=48 KB) or safe `data:image/...` URI. Sibling `-light`/`-dark` files are paired automatically. |
 | `detect` | no | Rules below. The Kit turns on automatically when any rule matches. |
 
-Any personal Skill in `~/.gemini/config/skills/` that is not listed in any Kit automatically appears in the panel as an individual toggle (default on).
+Any personal Skill in `~/.gemini/config/skills/`, `~/.gemini/config/skills.json` (`entries`/`inherits`), `~/.agents/skills/`, or `skillDirs` that is not listed in any Kit automatically appears in the panel as an individual toggle (default on).
+
+## Extra shared Skill directories (`skillDirs[]`, optional)
+
+An optional array of extra directories containing `<skill-name>/SKILL.md` folders (supports `~/` and absolute paths). Skill Router already discovers `~/.gemini/config/skills/`, `~/.gemini/config/skills.json` (`entries`/`inherits`, read-only), and `~/.agents/skills/` automatically. Non-global shared directories (`~/.agents/skills/` and `skillDirs`) are injected into `<project>/.agents/skills.json` `entries` only for Projects that use them, and cleanly removed on Reset.
 
 ## Plugin rules (`plugins[]`, optional)
 

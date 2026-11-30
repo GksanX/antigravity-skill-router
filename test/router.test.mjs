@@ -512,4 +512,176 @@ test('preserves inherits:false and unknown keys in .agents/skills.json and keeps
   fs.unlinkSync(manualIgnore);
 });
 
+test('discovers shared skill dirs (global skills.json, ~/.agents/skills, kits.json skillDirs) and syncs/resets cleanly', () => {
+  const inheritedDir = path.join(tmp, 'team-inherited-skills');
+  const globalEntryDir = path.join(tmp, 'global-shared-skills');
+  const customKitDir = path.join(tmp, 'custom-kit-skills');
+  const sharedAgentsDir = router.SHARED_AGENTS_SKILLS_ROOT;
+
+  mk(path.join(inheritedDir, 'team-lint', 'SKILL.md'), '---\nname: team-lint\ndescription: Team linter\n---\n');
+  mk(path.join(inheritedDir, 'team-secret', 'SKILL.md'), '---\nname: team-secret\ndescription: Excluded by inherit\n---\n');
+  mk(path.join(globalEntryDir, 'global-shared', 'SKILL.md'), '---\nname: global-shared\ndescription: From global skills.json\n---\n');
+  mk(path.join(globalEntryDir, 'experimental-foo', 'SKILL.md'), '---\nname: experimental-foo\ndescription: Excluded by regex\n---\n');
+  mk(path.join(sharedAgentsDir, 'cross-agent-a', 'SKILL.md'), '---\nname: cross-agent-a\nicon: 🤝\ndescription: Shared A\n---\n');
+  mk(path.join(sharedAgentsDir, 'cross-agent-b', 'SKILL.md'), '---\nname: cross-agent-b\ndescription: Shared B\n---\n');
+  mk(path.join(sharedAgentsDir, 'video-director', 'SKILL.md'), '---\nname: video-director-shadowed\ndescription: Should be shadowed by personal video-director\n---\n');
+  mk(path.join(customKitDir, 'custom-dir-skill', 'SKILL.md'), '---\nname: custom-dir-skill\ndescription: From kits.json skillDirs\n---\n');
+
+  const inheritedJson = path.join(tmp, 'team-skills.json');
+  mk(inheritedJson, JSON.stringify({
+    inherits: [{path: router.GLOBAL_SKILLS_JSON}], // cycle back to global skills.json must not loop
+    entries: [{path: inheritedDir}],
+  }));
+  mk(router.GLOBAL_SKILLS_JSON, JSON.stringify({
+    inherits: [{path: inheritedJson, exclude: ['team-secret']}],
+    entries: [{path: globalEntryDir, exclude: ['experimental-.*']}],
+  }));
+
+  const prevKitsRaw = fs.readFileSync(router.USER_KITS_JSON, 'utf8');
+  const parsedKits = JSON.parse(prevKitsRaw);
+  parsedKits.skillDirs = [customKitDir];
+  router.saveKitsFile(JSON.stringify(parsedKits, null, 2));
+  assert.throws(() => router.saveKitsFile(JSON.stringify({...parsedKits, skillDirs: 'not-an-array'})), /skillDirs/);
+
+  try {
+    const catalog = router.discoverSkillCatalog();
+    assert.equal(catalog.skills.get('video-director')?.source, 'personal');
+    assert.equal(catalog.skills.get('team-lint')?.globallyLoaded, true);
+    assert.equal(catalog.skills.has('team-secret'), false);
+    assert.equal(catalog.skills.get('global-shared')?.globallyLoaded, true);
+    assert.equal(catalog.skills.has('experimental-foo'), false);
+    assert.equal(catalog.skills.get('cross-agent-a')?.globallyLoaded, false);
+    assert.equal(catalog.skills.get('custom-dir-skill')?.source, 'custom');
+
+    const rep = router.buildReport();
+    assert.equal(rep.skillIcons['cross-agent-a']?.icon, '🤝');
+    assert.equal(rep.skillDescriptions['custom-dir-skill'], 'From kits.json skillDirs');
+    assert.ok(rep.paths.skillDirs.includes(sharedAgentsDir));
+    assert.ok(rep.paths.skillDirs.includes(customKitDir));
+
+    const projShared = path.join(tmp, 'proj-shared-test');
+    fs.mkdirSync(projShared, {recursive: true});
+    // Disable cross-agent-b (from ~/.agents/skills) and global-shared (from global skills.json)
+    router.setOverride(projShared, 'skill:cross-agent-b', false);
+    router.setOverride(projShared, 'skill:global-shared', false);
+    router.runSync([projShared]);
+
+    const sFile = path.join(projShared, '.agents', 'skills.json');
+    const synced = JSON.parse(fs.readFileSync(sFile, 'utf8'));
+    assert.ok(synced.exclude.includes('global-shared'));
+    assert.equal(synced.exclude.includes('cross-agent-b'), false);
+    const sharedEntry = synced.entries?.find((e) => router.pathKey(e.path) === router.pathKey(sharedAgentsDir));
+    assert.deepEqual(sharedEntry, {path: sharedAgentsDir, exclude: ['cross-agent-b']});
+    const customEntry = synced.entries?.find((e) => router.pathKey(e.path) === router.pathKey(customKitDir));
+    assert.deepEqual(customEntry, {path: customKitDir});
+    assert.equal(synced.entries?.some((e) => router.pathKey(e.path) === router.pathKey(globalEntryDir)), false);
+
+    // Turning OFF cross-agent-a as well drops sharedAgentsDir from entries completely
+    router.setOverride(projShared, 'skill:cross-agent-a', false);
+    router.runSync([projShared]);
+    const syncedNoShared = JSON.parse(fs.readFileSync(sFile, 'utf8'));
+    assert.equal(syncedNoShared.entries?.some((e) => router.pathKey(e.path) === router.pathKey(sharedAgentsDir)), false);
+
+    // Custom project entry pointing to the same dir is preserved without duplication, and disabled skills still go to exclude
+    mk(sFile, JSON.stringify({entries: [{path: sharedAgentsDir, customTag: true}]}));
+    router.setOverride(projShared, 'skill:cross-agent-a', true);
+    router.runSync([projShared]);
+    const syncedCustom = JSON.parse(fs.readFileSync(sFile, 'utf8'));
+    assert.equal(syncedCustom.entries.filter((e) => router.pathKey(e.path) === router.pathKey(sharedAgentsDir)).length, 1);
+    assert.equal(syncedCustom.entries[0].customTag, true);
+    assert.ok(syncedCustom.exclude.includes('cross-agent-b'));
+
+    // Reset removes managed entries & excludes while preserving custom project entry
+    router.runReset([projShared], {clearOverrides: true});
+    const afterReset = JSON.parse(fs.readFileSync(sFile, 'utf8'));
+    assert.deepEqual(afterReset, {entries: [{path: sharedAgentsDir, customTag: true}]});
+  } finally {
+    fs.rmSync(router.GLOBAL_SKILLS_JSON, {force: true});
+    fs.rmSync(sharedAgentsDir, {recursive: true, force: true});
+    fs.rmSync(inheritedDir, {recursive: true, force: true});
+    fs.rmSync(globalEntryDir, {recursive: true, force: true});
+    fs.rmSync(customKitDir, {recursive: true, force: true});
+    fs.rmSync(inheritedJson, {force: true});
+    router.saveKitsFile(prevKitsRaw);
+  }
+});
+
+test('lists standalone global MCPs (stripping secrets) and wraps/unwraps cleanly', () => {
+  mk(router.GLOBAL_MCP_CONFIG_JSON, JSON.stringify({
+    mcpServers: {
+      'chrome-devtools': {
+        command: 'npx',
+        args: ['-y', 'chrome-devtools-mcp@latest', '--token=SUPER_SECRET'],
+        env: {API_KEY: 'TOP_SECRET_VALUE'},
+      },
+      'remote-api': {
+        serverUrl: 'https://user:pass@mcp.example.com/v1/mcp?token=LEAK',
+        headers: {Authorization: 'Bearer SECRET_HEADER'},
+        disabled: true,
+      },
+    },
+  }, null, 2));
+
+  try {
+    const listed = router.listGlobalMcps();
+    assert.equal(listed.length, 2);
+    assert.equal(listed[0].name, 'chrome-devtools');
+    assert.equal(listed[0].transport, 'stdio');
+    assert.equal(listed[0].target, 'npx');
+    assert.equal(listed[0].disabled, false);
+    assert.equal(listed[1].name, 'remote-api');
+    assert.equal(listed[1].transport, 'http');
+    assert.equal(listed[1].target, 'https://mcp.example.com/v1/mcp');
+    assert.equal(listed[1].disabled, true);
+
+    // Report must never leak env/headers/query secrets
+    const repJson = JSON.stringify(router.buildReport());
+    assert.equal(repJson.includes('TOP_SECRET_VALUE'), false);
+    assert.equal(repJson.includes('SUPER_SECRET'), false);
+    assert.equal(repJson.includes('SECRET_HEADER'), false);
+    assert.equal(repJson.includes('LEAK'), false);
+
+    // Wrap chrome-devtools into a mini-plugin
+    const wrapped = router.wrapGlobalMcp('chrome-devtools');
+    assert.equal(wrapped.pluginId, 'chrome-devtools');
+    assert.equal(fs.existsSync(path.join(wrapped.pluginDir, 'plugin.json')), true);
+    assert.equal(fs.existsSync(path.join(wrapped.pluginDir, 'mcp_config.json')), true);
+    assert.equal(fs.existsSync(path.join(wrapped.pluginDir, 'assets', 'logo.svg')), true);
+
+    const pluginMcp = JSON.parse(fs.readFileSync(path.join(wrapped.pluginDir, 'mcp_config.json'), 'utf8'));
+    assert.equal(pluginMcp.mcpServers['chrome-devtools'].env.API_KEY, 'TOP_SECRET_VALUE');
+
+    // Removed from global mcp_config.json; remote-api preserved
+    const afterWrapGlobal = JSON.parse(fs.readFileSync(router.GLOBAL_MCP_CONFIG_JSON, 'utf8'));
+    assert.equal('chrome-devtools' in afterWrapGlobal.mcpServers, false);
+    assert.equal('remote-api' in afterWrapGlobal.mcpServers, true);
+
+    // Appears in installed plugins with mcpWrapped=true and can be excluded per Project
+    const repAfter = router.buildReport();
+    const pl = repAfter.plugins.find((p) => p.id === 'chrome-devtools');
+    assert.equal(pl?.mcpWrapped, true);
+    assert.equal(pl?.wrappedServerName, 'chrome-devtools');
+
+    router.setOverride(projPlain, 'plugin:chrome-devtools', false);
+    router.runSync([projPlain]);
+    const projPlugins = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'plugins.json'), 'utf8'));
+    assert.ok(projPlugins.exclude.includes('chrome-devtools'));
+
+    // Unwrapping an ordinary non-wrapped plugin must be refused
+    assert.throws(() => router.unwrapGlobalMcp('caveman'), /not wrapped by Skill Router/);
+
+    // Unwrap chrome-devtools restores exact server entry and cleans up overrides + excludes
+    const unwrapped = router.unwrapGlobalMcp('chrome-devtools');
+    assert.equal(unwrapped.serverName, 'chrome-devtools');
+    assert.equal(fs.existsSync(wrapped.pluginDir), false);
+    const restoredGlobal = JSON.parse(fs.readFileSync(router.GLOBAL_MCP_CONFIG_JSON, 'utf8'));
+    assert.equal(restoredGlobal.mcpServers['chrome-devtools'].env.API_KEY, 'TOP_SECRET_VALUE');
+    assert.equal(router.loadOverrides()[router.pathKey(projPlain)]?.['plugin:chrome-devtools'], undefined);
+  } finally {
+    fs.rmSync(router.GLOBAL_MCP_CONFIG_JSON, {force: true});
+    fs.rmSync(router.MCP_WRAPPERS_JSON, {force: true});
+    fs.rmSync(path.join(cfg, 'plugins', 'chrome-devtools'), {recursive: true, force: true});
+  }
+});
+
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
