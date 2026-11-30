@@ -2,13 +2,30 @@
 // Command-line entry: sync Projects, revert changes, check/apply updates, or print the panel report.
 //   node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-run] [--json] [--report] [--check-update] [--update]
 import path from 'node:path';
-import {VERSION, buildReport, discoverProjects, runReset, runSync} from '../lib/router.mjs';
+import {
+  VERSION,
+  buildReport,
+  discoverProjects,
+  runReset,
+  runSync,
+  unwrapGlobalMcp,
+  wrapGlobalMcp,
+} from '../lib/router.mjs';
 import {applyUpdate, checkForUpdate} from '../lib/updater.mjs';
 
 const KNOWN_FLAGS = new Set([
   '-h', '--help', '-v', '--version', '--all', '--reset', '--clear-overrides',
   '--dry-run', '--json', '--report', '--check-update', '--update',
+  '--wrap-mcp', '--unwrap-mcp',
 ]);
+
+function readFlagValue(args, name) {
+  const idx = args.indexOf(name);
+  if (idx === -1) return null;
+  const val = args[idx + 1];
+  if (!val || val.startsWith('-')) throw new Error(`${name} requires a value.`);
+  return val;
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -23,7 +40,7 @@ async function main() {
   if (flag('-h') || flag('--help')) {
     process.stdout.write(`Skill Router v${VERSION}
 
-Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-run] [--json] [--report] [--check-update] [--update]
+Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-run] [--json] [--report] [--check-update] [--update] [--wrap-mcp <name>] [--unwrap-mcp <plugin>]
 
   paths              Project directories to target (default: current directory)
   --all              Target every registered Antigravity Project
@@ -32,6 +49,8 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
   --dry-run          Show what would change without writing files
   --json             Print the summary as JSON
   --report           Print the full panel report as JSON
+  --wrap-mcp <name>  Convert a global MCP server in mcp_config.json into a toggleable Plugin
+  --unwrap-mcp <id>  Restore a Skill-Router-wrapped MCP Plugin back to global mcp_config.json
   --check-update     Check whether a newer version of Skill Router is available
   --update           Apply a safe fast-forward Git update (git pull --ff-only)
   --version          Print the Skill Router version
@@ -76,6 +95,22 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
 
   if (flag('--report')) {
     process.stdout.write(JSON.stringify(buildReport(), null, 2) + '\n');
+    return;
+  }
+
+  if (flag('--wrap-mcp')) {
+    const serverName = readFlagValue(args, '--wrap-mcp');
+    const res = wrapGlobalMcp(serverName);
+    if (flag('--json')) process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    else process.stdout.write(`Converted global MCP "${res.serverName}" into Plugin "${res.pluginId}" (${res.pluginDir}). Reload Plugins in Antigravity Customizations.\n`);
+    return;
+  }
+
+  if (flag('--unwrap-mcp')) {
+    const pluginId = readFlagValue(args, '--unwrap-mcp');
+    const res = unwrapGlobalMcp(pluginId);
+    if (flag('--json')) process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+    else process.stdout.write(`Restored MCP "${res.serverName}" from Plugin "${res.pluginId}" back to global mcp_config.json. Reload Plugins in Antigravity Customizations.\n`);
     return;
   }
 

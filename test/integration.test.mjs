@@ -241,6 +241,47 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
       assert.equal(fs.existsSync(path.join(dir, '.agents', 'skills.json')), false);
       assert.equal(fs.existsSync(path.join(dir, '.agents', 'plugins.json')), false);
     }
+
+    // Wrap & unwrap standalone global MCP via app_wrap_mcp / app_unwrap_mcp
+    const globalMcpPath = path.join(cfg, 'mcp_config.json');
+    mk(globalMcpPath, JSON.stringify({mcpServers: {'demo-mcp': {command: 'node', args: ['-v']}}}));
+    const wrapped = await rpc('tools/call', {name: 'app_wrap_mcp', arguments: {name: 'demo-mcp'}});
+    assert.equal(wrapped.result.structuredContent.note.code, 'mcp_wrapped');
+    assert.equal(wrapped.result.structuredContent.plugins.some((p) => p.id === 'demo-mcp' && p.mcpWrapped), true);
+    assert.equal(wrapped.result.structuredContent.globalMcps.length, 0);
+
+    const unwrapped = await rpc('tools/call', {name: 'app_unwrap_mcp', arguments: {pluginId: 'demo-mcp'}});
+    assert.equal(unwrapped.result.structuredContent.note.code, 'mcp_unwrapped');
+    assert.equal(unwrapped.result.structuredContent.globalMcps.some((m) => m.name === 'demo-mcp'), true);
+
+    // Agent-callable skill_router_manage tool: batch set, read_kits, wrap/unwrap, reset_pins
+    const listedTools = await rpc('tools/list');
+    assert.ok(listedTools.result.tools.some((t) => t.name === 'skill_router_manage' && !t._meta?.ui?.visibility));
+    const batchSet = await rpc('tools/call', {
+      name: 'skill_router_manage',
+      arguments: {
+        action: 'set',
+        project: projects[0],
+        items: [{id: 'alpha', value: 'on'}, {id: 'skill:beta-skill', value: 'off'}, {id: 'plugin:caveman', value: 'off'}],
+      },
+    });
+    assert.equal(batchSet.result.structuredContent.note.code, 'saved');
+    const proj0Skills = JSON.parse(fs.readFileSync(path.join(projects[0], '.agents', 'skills.json'), 'utf8'));
+    assert.ok(proj0Skills.exclude.includes('beta-skill'));
+    const proj0Plugins = JSON.parse(fs.readFileSync(path.join(projects[0], '.agents', 'plugins.json'), 'utf8'));
+    assert.ok(proj0Plugins.exclude.includes('caveman'));
+
+    const readKits = await rpc('tools/call', {name: 'skill_router_manage', arguments: {action: 'read_kits'}});
+    assert.ok(readKits.result.structuredContent.file.content.includes('"kits"'));
+
+    const agentWrap = await rpc('tools/call', {name: 'skill_router_manage', arguments: {action: 'wrap_mcp', name: 'demo-mcp'}});
+    assert.equal(agentWrap.result.structuredContent.note.code, 'mcp_wrapped');
+    const agentUnwrap = await rpc('tools/call', {name: 'skill_router_manage', arguments: {action: 'unwrap_mcp', pluginId: 'demo-mcp'}});
+    assert.equal(agentUnwrap.result.structuredContent.note.code, 'mcp_unwrapped');
+
+    const agentReset = await rpc('tools/call', {name: 'skill_router_manage', arguments: {action: 'reset_pins', project: projects[0]}});
+    assert.equal(agentReset.result.structuredContent.note.code, 'pins_reset');
+    fs.rmSync(globalMcpPath, {force: true});
   } finally {
     child.stdin.end();
     child.kill();

@@ -2,20 +2,40 @@
 name: project-skill-router
 description: >-
   Use when the user adds a new Project, changes a Project's stack, asks which
-  personal Skills or Plugins a Project loads and why, wants to turn a personal
-  Skill, Kit, or Plugin on or off for a Project, or wants to group personal
-  Skills into a Kit or add Plugin detection rules ("assign Skills per Project",
-  "route Skills", "route Plugins", "create a Kit").
+  personal/shared Skills, Plugins, or MCP servers a Project loads and why, wants
+  the agent to optimize or toggle Skills, Kits, Plugins, or standalone global
+  MCPs per Project, or wants to group Skills into a Kit, add shared skillDirs,
+  or add Plugin detection rules ("assign Skills per Project", "route Skills",
+  "route Plugins", "route MCP", "optimize project skills", "create a Kit").
 ---
 
 # Project Skill Router
 
-Skill Router keeps each Antigravity Project's `.agents/skills.json` and `.agents/plugins.json` in sync so a Project loads only the personal Skills (`~/.gemini/config/skills/`) and globally-enabled Plugins (`~/.gemini/config/plugins/`) it needs. It never touches global `~/.gemini/config/skills.json` or `config.json`, so Marketplace Plugins' global master switches stay 100% managed by Antigravity Settings -> Customizations -> Plugins with zero conflicts.
+Skill Router keeps each Antigravity Project's `.agents/skills.json` and `.agents/plugins.json` in sync so a Project loads only the personal/shared Skills (`~/.gemini/config/skills/`, `~/.gemini/config/skills.json`, `~/.agents/skills/`, and optional `skillDirs` in `kits.json`) and globally-enabled Plugins (`~/.gemini/config/plugins/`) it needs. It never silently edits global `~/.gemini/config/skills.json` or `config.json`.
 
-## Show or change Kits and Plugins
+## Agent-managed workflow (preferred when user asks you to act)
 
-- Open the panel with the `skill_router` tool (pass `project` to focus one Project). The user can switch Kits, individual personal Skills (including toggling individual Skills inside an expanded Kit), and globally-enabled Plugins per Project, inspect Project Rule files or edit `kits.json` directly inside the panel, reset manual pins, pause/resume routing per Project, switch UI language, check for GitHub updates, or restore Antigravity defaults across all Projects. Each change saves at once (no restart needed) and applies from the next new conversation.
-- Do not edit `<project>/.agents/skills.json` or `<project>/.agents/plugins.json` by hand. The router rewrites managed excludes (while preserving any custom `entries`, `inherits`, or user `exclude` rules).
+Two MCP tools are exposed to the agent:
+
+- **`skill_router`** — open the panel and inspect all registered Projects, personal/shared Skills, Kits, installed Plugins, and standalone global MCPs (`~/.gemini/config/mcp_config.json`).
+- **`skill_router_manage`** — make validated changes directly on the user's behalf without editing files by hand:
+  - `action: "set"` — batch-toggle one or more items (`items: [{id, value: "on"|"off"|"auto"}]`, using `<kitId>`, `skill:<name>`, or `plugin:<id>`) for a registered `project`, then sync immediately.
+  - `action: "reset_pins"` — clear manual pins for a `project` and re-sync.
+  - `action: "pause"` / `"resume"` — pause or resume routing for a `project`.
+  - `action: "sync"` — re-sync one `project` or all registered Projects.
+  - `action: "read_kits"` / `"save_kits"` — read, validate, and save `~/.gemini/config/skill-router/kits.json` (including `skillDirs`, `kits`, and `plugins` rules), then re-sync all Projects.
+  - `action: "wrap_mcp"` / `"unwrap_mcp"` — convert a standalone global MCP server in `~/.gemini/config/mcp_config.json` into a native Antigravity mini-plugin (so it can be toggled per Project via `.agents/plugins.json` without copying secrets into workspaces), or restore it back.
+
+### Guardrails for autonomous management
+
+1. **Inspect first:** Call `skill_router` (and `read_kits` if modifying rules) before mutating anything so you use exact Project paths, Skill/Kit/Plugin IDs, and preserve existing user rules.
+2. **Never silently disable unprompted:** Only turn off Skills/Plugins when the user asks you to configure, clean up, or optimize a Project (or explicitly delegates routing to you).
+3. **Confirm ambiguous or structural actions:** For simple direct requests ("turn off `chrome-devtools` in this project"), act immediately via `skill_router_manage`. For broad optimizations (e.g., "optimize skills for this project") or global MCP wrapping (`wrap_mcp`), briefly summarize the exact proposed toggles/changes so the user stays in control.
+4. **Never edit `<project>/.agents/skills.json` or `.agents/plugins.json` by hand.** Always go through `skill_router_manage` or the CLI so managed state (`state.json`) stays accurate.
+
+## Show or change via Panel UI
+
+- Open the panel with `skill_router` (pass `project` to focus one Project). The user can switch Kits, individual personal/shared Skills, and globally-enabled Plugins per Project, convert standalone global MCPs into toggleable Plugins, inspect Project Rule files or edit `kits.json` directly inside the panel, reset manual pins, pause/resume routing, switch UI language, check for GitHub updates, or restore Antigravity defaults. Each change saves at once and applies from the next new conversation.
 
 ## Command line
 
@@ -24,6 +44,8 @@ The CLI is [bin/cli.mjs](../../bin/cli.mjs) in this Plugin. Run it with Node 18 
 ```bash
 node <plugin>/bin/cli.mjs <project-path> --dry-run        # preview one Project
 node <plugin>/bin/cli.mjs --all                           # sync every registered Project
+node <plugin>/bin/cli.mjs --wrap-mcp <server-name>        # wrap a global MCP into a toggleable Plugin
+node <plugin>/bin/cli.mjs --unwrap-mcp <plugin-id>        # restore a wrapped MCP Plugin to global mcp_config.json
 node <plugin>/bin/cli.mjs --check-update                  # check if a newer version is available
 node <plugin>/bin/cli.mjs --update                        # fast-forward Git install (git pull --ff-only)
 node <plugin>/bin/cli.mjs --reset --all --clear-overrides # cleanly revert all Projects to Antigravity defaults
@@ -32,18 +54,18 @@ node <plugin>/bin/cli.mjs --report                        # JSON report the pane
 
 `<plugin>` is the folder that contains this Plugin's `plugin.json`.
 
-## Create or edit a Kit or Plugin detection rule
+## Create or edit a Kit, shared `skillDirs`, or Plugin detection rule
 
-Personal Kits and optional Plugin rules live in `~/.gemini/config/skill-router/kits.json` (or `$GEMINI_HOME/config/skill-router/kits.json`). Plugin updates never touch it. Any personal Skill not listed in `kits.json`, and any globally-enabled Plugin without a `"plugins"` rule, defaults to ON and is still toggleable per Project in the panel.
+Personal Kits, optional extra `skillDirs`, and optional Plugin rules live in `~/.gemini/config/skill-router/kits.json` (or `$GEMINI_HOME/config/skill-router/kits.json`). Plugin updates never touch it.
 
 1. Read [references/kits-schema.md](references/kits-schema.md) for the format.
-2. List personal Skills (folders with a `SKILL.md` in `~/.gemini/config/skills/`) or installed Plugins (folders with a `plugin.json` in `~/.gemini/config/plugins/`).
-3. Add or edit entries in `kits` or `plugins`, keeping existing entries.
-4. Run `node <plugin>/bin/cli.mjs --all --dry-run`, show the user which Projects change, then run it without `--dry-run`.
+2. Call `skill_router` and `skill_router_manage(action: "read_kits")` to see installed Skills, Plugins, and existing rules.
+3. Update `kits`, `plugins`, or `skillDirs` (preserving existing entries) and save via `skill_router_manage(action: "save_kits", content: ...)`.
 
 ## Scope and limits
 
-- Changes apply to new conversations only (no Antigravity restart needed).
-- Conversations outside a Project ("Not in Project") do not read `.agents/skills.json` or `.agents/plugins.json`, so all personal Skills and globally-enabled Plugins load there.
+- Per-Project toggle changes apply to new conversations only (no Antigravity restart needed, and zero prompt-cache invalidation in the active session).
+- `wrap_mcp` / `unwrap_mcp` creates or removes a native Plugin directory under `~/.gemini/config/plugins/` — remind the user to reload Plugins in **Settings -> Customizations -> Plugins** once (ideally between sessions so an active long conversation keeps its prompt cache).
+- Conversations outside a Project ("Not in Project") do not read per-Project `.agents/skills.json` or `.agents/plugins.json`, so all personal Skills and globally-enabled Plugins load there.
 - Plugins disabled globally in Settings -> Customizations -> Plugins stay off everywhere; enable them in Settings first to toggle or auto-route them per Project.
-- To opt a Project out, click **Pause routing** in the panel (which also reverts existing excludes) or create `<project>/.agents/.skills-router-ignore`.
+- To opt a Project out, click **Pause routing** in the panel, call `skill_router_manage(action: "pause", project: ...)`, or create `<project>/.agents/.skills-router-ignore`.

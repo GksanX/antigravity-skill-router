@@ -21,7 +21,7 @@ const out = await esbuild.build({
   minify: true,
   legalComments: 'none',
   write: false,
-  define: {__APP_VERSION__: JSON.stringify(pluginMeta.version || '0.6.0')},
+  define: {__APP_VERSION__: JSON.stringify(pluginMeta.version || '0.7.0')},
   nodePaths: [path.join(depsDir, 'node_modules')],
   logLevel: 'warning',
 });

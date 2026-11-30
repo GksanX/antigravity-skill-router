@@ -25,6 +25,8 @@ import {
   setLocalePref,
   setOverride,
   setProjectIgnored,
+  unwrapGlobalMcp,
+  wrapGlobalMcp,
 } from '../lib/router.mjs';
 import {applyUpdate, checkForUpdate} from '../lib/updater.mjs';
 
@@ -50,9 +52,41 @@ const TOOLS = [
     name: 'skill_router',
     title: 'Skill Router',
     description:
-      'Open the Skill Router panel: shows which personal Skills, Kits, and Antigravity Plugins each Project loads and lets the user toggle them per Project.',
+      'Open the Skill Router panel and return the current report of Projects, personal/shared Skills, Kits, Antigravity Plugins, and standalone global MCPs.',
     inputSchema: {type: 'object', properties: {project: {type: 'string', description: 'Optional Project path to focus.'}}},
     _meta: PANE_META,
+  },
+  {
+    name: 'skill_router_manage',
+    title: 'Manage Skill Router',
+    description:
+      'Let the agent manage per-Project Skill/Kit/Plugin routing, kits.json rules/skillDirs, or standalone global MCP wrapping on the user’s behalf. Actions: set (batch toggle skills/kits/plugins for a Project), reset_pins, pause, resume, sync, read_kits, save_kits, wrap_mcp, unwrap_mcp.',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['set', 'reset_pins', 'pause', 'resume', 'sync', 'read_kits', 'save_kits', 'wrap_mcp', 'unwrap_mcp'],
+        },
+        project: {type: 'string', description: 'Registered Project path (required for set, reset_pins, pause, resume; optional for sync).'},
+        items: {
+          type: 'array',
+          description: 'For action="set": list of items to toggle. Use "<kitId>", "skill:<name>", or "plugin:<id>".',
+          items: {
+            type: 'object',
+            required: ['id', 'value'],
+            properties: {
+              id: {type: 'string'},
+              value: {type: 'string', enum: ['on', 'off', 'auto']},
+            },
+          },
+        },
+        content: {type: 'string', description: 'For action="save_kits": full JSON string for ~/.gemini/config/skill-router/kits.json.'},
+        name: {type: 'string', description: 'For action="wrap_mcp": server name in ~/.gemini/config/mcp_config.json.'},
+        pluginId: {type: 'string', description: 'For action="unwrap_mcp": wrapped Plugin ID to restore to global mcp_config.json.'},
+      },
+    },
   },
   {
     name: 'app_get_report',
@@ -148,6 +182,26 @@ const TOOLS = [
     },
     _meta: APP_ONLY,
   },
+  {
+    name: 'app_wrap_mcp',
+    description: 'Panel only: convert a standalone global MCP server from ~/.gemini/config/mcp_config.json into a per-Project toggleable Antigravity Plugin.',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {name: {type: 'string'}},
+    },
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_unwrap_mcp',
+    description: 'Panel only: restore a Skill-Router-wrapped MCP Plugin back to ~/.gemini/config/mcp_config.json.',
+    inputSchema: {
+      type: 'object',
+      required: ['pluginId'],
+      properties: {pluginId: {type: 'string'}},
+    },
+    _meta: APP_ONLY,
+  },
 ];
 
 const log = (m) => process.stderr.write(`[skill-router] ${m}\n`);
@@ -184,8 +238,36 @@ function summarize(report) {
     return `- ${p.name}${counts}: ${on.join(', ') || 'built-in Skills only'}${extra.length ? ` (${extra.join('; ')})` : ''}`;
   });
   let text = `Personal Skills, Kits & Plugins per Project:\n${lines.join('\n') || '(no registered Projects)'}`;
+  if (report.globalMcps?.length) {
+    text += `\n\nStandalone Global MCPs (wrap as Plugin to toggle per Project): ${report.globalMcps.map((m) => `${m.name} (${m.transport}${m.disabled ? ', disabled' : ''})`).join(', ')}`;
+  }
   if (report.notices.length) text += `\n\nNotices: ${report.notices.map((n) => n.code).join(', ')}`;
   return text;
+}
+
+function agentResult(report, note = null, prefix = '') {
+  const summary = summarize(report);
+  const text = prefix ? `${prefix}\n\n${summary}` : summary;
+  return {
+    content: [{type: 'text', text}],
+    structuredContent: {
+      note,
+      projects: report.projects.map((p) => ({name: p.name, path: p.path, ignored: p.ignored, activeSkillCount: p.activeSkillCount, totalSkillCount: p.totalSkillCount})),
+      globalMcps: report.globalMcps,
+      notices: report.notices,
+    },
+  };
+}
+
+function applySingleItemToggle(root, itemId, rawValue, allKits) {
+  const value = rawValue === 'on' ? true : rawValue === 'off' ? false : rawValue === 'auto' ? null : undefined;
+  if (value === undefined) throw new Error('value must be on, off or auto');
+  const kit = validateTargetItem(itemId, value, allKits) ?? allKits.find((k) => k.id === itemId && k.kind === 'kit');
+  const sharedWithOther = new Set(allKits.filter((k) => k.kind === 'kit' && k.id !== kit?.id).flatMap((k) => k.skills));
+  const clearKeys = kit?.kind === 'kit'
+    ? (value === null ? kit.skills : kit.skills.filter((s) => !sharedWithOther.has(s))).map((s) => `skill:${s}`)
+    : [];
+  setOverride(root, itemId, value, {clearKeys});
 }
 
 function result(report, note = null) {
@@ -228,18 +310,79 @@ async function callTool(name, args = {}) {
     }
     return result(report);
   }
+  if (name === 'skill_router_manage') {
+    const action = String(args.action || '');
+    if (action === 'set') {
+      const root = requireProject(args.project);
+      const items = Array.isArray(args.items) ? args.items : [];
+      if (!items.length) throw new Error('items must be a non-empty array of {id, value}');
+      const allKits = loadKits().kits;
+      for (const it of items) {
+        if (!it || typeof it !== 'object') throw new Error('Each item must be an object with id and value');
+        applySingleItemToggle(root, String(it.id || ''), it.value, allKits);
+      }
+      const s = runSync([root]);
+      const report = buildReport({withLogos: false});
+      const applied = items.map((i) => `${i.id}=${i.value}`).join(', ');
+      return agentResult(
+        report,
+        {code: 'saved', status: s.projects[0]?.status},
+        `Updated ${path.basename(root)} (${applied}; status: ${s.projects[0]?.status || 'OK'}). Applies from next new conversation.`,
+      );
+    }
+    if (action === 'reset_pins') {
+      const root = requireProject(args.project);
+      clearOverrides([root]);
+      const s = runSync([root]);
+      return agentResult(buildReport({withLogos: false}), {code: 'pins_reset', status: s.projects[0]?.status});
+    }
+    if (action === 'pause' || action === 'resume') {
+      const root = requireProject(args.project);
+      const ignored = action === 'pause';
+      setProjectIgnored(root, ignored);
+      return agentResult(buildReport({withLogos: false}), {code: ignored ? 'paused' : 'resumed'});
+    }
+    if (action === 'sync') {
+      const targets = args.project ? [requireProject(args.project)] : discoverProjects().map((p) => p.path);
+      const s = runSync(targets);
+      return agentResult(buildReport({withLogos: false}), {code: 'rescanned', count: targets.length, changed: countChanged(s.projects)});
+    }
+    if (action === 'read_kits') {
+      const file = readAllowedFile(buildReport({withLogos: false}).paths.kits);
+      return {
+        content: [{type: 'text', text: `${file.path} (${file.exists ? 'exists' : 'starter template'})\n\n${file.content}`}],
+        structuredContent: {file},
+      };
+    }
+    if (action === 'save_kits') {
+      saveKitsFile(args.content);
+      const targets = discoverProjects().map((p) => p.path);
+      const s = runSync(targets);
+      return agentResult(buildReport({withLogos: false}), {code: 'kits_saved', count: targets.length, changed: countChanged(s.projects)});
+    }
+    if (action === 'wrap_mcp') {
+      const res = wrapGlobalMcp(args.name);
+      return agentResult(
+        buildReport({withLogos: false}),
+        {code: 'mcp_wrapped', name: res.serverName, plugin: res.pluginId},
+        `Converted global MCP "${res.serverName}" into Plugin "${res.pluginId}" (${res.pluginDir}). Reload Plugins in Antigravity Customizations (best done between sessions to keep prompt cache warm).`,
+      );
+    }
+    if (action === 'unwrap_mcp') {
+      const res = unwrapGlobalMcp(args.pluginId);
+      return agentResult(
+        buildReport({withLogos: false}),
+        {code: 'mcp_unwrapped', name: res.serverName, plugin: res.pluginId},
+        `Restored MCP "${res.serverName}" from Plugin "${res.pluginId}" back to global mcp_config.json. Reload Plugins in Antigravity Customizations (best done between sessions to keep prompt cache warm).`,
+      );
+    }
+    throw new Error(`Unknown skill_router_manage action: ${action}`);
+  }
   if (name === 'app_set_kit') {
     const root = requireProject(args.project);
     const itemId = String(args.kit || '');
-    const value = args.value === 'on' ? true : args.value === 'off' ? false : args.value === 'auto' ? null : undefined;
-    if (value === undefined) throw new Error('value must be on, off or auto');
     const allKits = loadKits().kits;
-    const kit = validateTargetItem(itemId, value, allKits) ?? allKits.find((k) => k.id === itemId && k.kind === 'kit');
-    const sharedWithOther = new Set(allKits.filter((k) => k.kind === 'kit' && k.id !== kit?.id).flatMap((k) => k.skills));
-    const clearKeys = kit?.kind === 'kit'
-      ? (value === null ? kit.skills : kit.skills.filter((s) => !sharedWithOther.has(s))).map((s) => `skill:${s}`)
-      : [];
-    setOverride(root, itemId, value, {clearKeys});
+    applySingleItemToggle(root, itemId, args.value, allKits);
     const s = runSync([root]);
     return result(buildReport(), {code: 'saved', status: s.projects[0]?.status});
   }
@@ -308,6 +451,14 @@ async function callTool(name, args = {}) {
       content: [{type: 'text', text: `Locale: ${pref.locale || 'auto'}`}],
       structuredContent: {locale: pref.locale},
     };
+  }
+  if (name === 'app_wrap_mcp') {
+    const res = wrapGlobalMcp(args.name);
+    return result(buildReport(), {code: 'mcp_wrapped', name: res.serverName, plugin: res.pluginId});
+  }
+  if (name === 'app_unwrap_mcp') {
+    const res = unwrapGlobalMcp(args.pluginId);
+    return result(buildReport(), {code: 'mcp_unwrapped', name: res.serverName, plugin: res.pluginId});
   }
   throw new Error(`Unknown tool: ${name}`);
 }

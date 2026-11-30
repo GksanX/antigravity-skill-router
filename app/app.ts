@@ -32,6 +32,10 @@ type PluginInfo = {
   id: string; name: string; description: string;
   logo?: string | null; logoDark?: string | null; icon?: string | null;
   enabled: boolean; locked?: boolean; hasRule?: boolean;
+  mcpWrapped?: boolean; wrappedServerName?: string | null;
+};
+type GlobalMcpInfo = {
+  name: string; transport: 'stdio' | 'http' | 'unknown'; target: string; disabled: boolean;
 };
 type Project = {
   id: string; name: string; path: string; logo?: string | null; logoDark?: string | null;
@@ -48,7 +52,8 @@ type Report = {
   kits: Kit[]; projects: Project[];
   outside: Record<string, {on: boolean; why: 'personal' | 'missing'}>;
   plugins: PluginInfo[];
-  notices: Msg[]; paths: {overrides: string; kits: string; personalSkills: string};
+  globalMcps?: GlobalMcpInfo[];
+  notices: Msg[]; paths: {overrides: string; kits: string; personalSkills: string; skillDirs?: string[]; globalMcpConfig?: string};
   focus?: string; note?: Msg | null;
 };
 type OpenedFile = {
@@ -78,7 +83,7 @@ const LOCALE_LABELS: Array<[string, string]> = [
   ['id', 'Bahasa Indonesia'],
 ];
 
-const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.6.0';
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.7.0';
 const app = new App({name: 'Skill Router', version: APP_VERSION}, {});
 
 let report: Report | null = null;
@@ -336,9 +341,36 @@ function pluginSwitchRow(pl: PluginInfo, ps: PluginState): string {
     <div class="kit-card-foot">
       <span class="status-dot ${ps.on ? 'on' : ''}" aria-hidden="true"></span>
       ${badge}
+      ${pl.mcpWrapped ? `<span class="badge">${esc(t('mcp_wrapped_badge'))}</span><button type="button" class="link" data-act="unwrap-mcp" data-plugin="${esc(pl.id)}" ${busy ? 'disabled' : ''}>${esc(t('mcp_unwrap_btn'))}</button>` : ''}
       <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="plugin" data-pop-id="${esc(pl.id)}" aria-label="${esc(t('details'))}">i</button>
     </div>
   </li>`;
+}
+
+function globalMcpsSection(): string {
+  const mcps = report?.globalMcps ?? [];
+  if (!mcps.length) return '';
+  const rows = mcps
+    .map(
+      (m) => `<li class="${m.disabled ? 'plugin-off' : ''}">
+        <span class="always-head">
+          <span class="always-emoji" aria-hidden="true">🔗</span>
+          <strong>${esc(m.name)}</strong>
+          <span class="badge">${esc(m.transport)}</span>
+          <span class="state ${m.disabled ? '' : 'on'}">${esc(t(m.disabled ? 'st_off' : 'st_on'))}</span>
+        </span>
+        <div class="mcp-global-foot">
+          <span class="mcp-target">${esc(m.target || m.transport)}</span>
+          <button type="button" class="btn subtle" data-act="wrap-mcp" data-mcp="${esc(m.name)}" ${busy ? 'disabled' : ''}>${esc(t('mcp_wrap_btn'))}</button>
+        </div>
+      </li>`,
+    )
+    .join('');
+  return `<div class="mcp-global-sec">
+    <div class="mcp-global-head"><strong>${esc(t('global_mcp_heading'))}</strong> <span class="badge">${mcps.length}</span></div>
+    <p class="muted small">${esc(t('global_mcp_hint'))}</p>
+    <ul class="always-list">${rows}</ul>
+  </div>`;
 }
 
 function pluginsBlock(project: Project | null = null): string {
@@ -375,6 +407,7 @@ function pluginsBlock(project: Project | null = null): string {
         </li>
         ${rows}
       </ul>
+      ${globalMcpsSection()}
     </details>`;
   }
 
@@ -385,10 +418,12 @@ function pluginsBlock(project: Project | null = null): string {
         <span class="always-head">
           ${renderIcon(p.logo, p.icon || '🔌', 'always-logo', p.logoDark)}
           <strong>${esc(p.name)}</strong>
+          ${p.mcpWrapped ? `<span class="badge">${esc(t('mcp_wrapped_badge'))}</span>` : ''}
           <span class="state ${p.enabled ? 'on' : ''}">${esc(t(p.enabled ? 'st_on' : 'st_off'))}</span>
           <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="plugin-global" data-pop-id="${esc(p.id)}" aria-label="${esc(t('details'))}">i</button>
         </span>
         <span class="muted kit-desc">${esc(p.description)}</span>
+        ${p.mcpWrapped ? `<div class="mcp-global-foot"><button type="button" class="link" data-act="unwrap-mcp" data-plugin="${esc(p.id)}" ${busy ? 'disabled' : ''}>${esc(t('mcp_unwrap_btn'))}</button></div>` : ''}
       </li>`,
     )
     .join('');
@@ -398,7 +433,7 @@ function pluginsBlock(project: Project | null = null): string {
     <ul class="always-list">
       <li><span class="always-head"><span class="always-emoji" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong><span class="state on">${esc(t('st_on'))}</span><button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="builtin" data-pop-id="builtin" aria-label="${esc(t('details'))}">i</button></span><span class="muted kit-desc">${esc(t('builtin_tools_desc'))}</span></li>
       ${rows}
-    </ul></details>`;
+    </ul>${globalMcpsSection()}</details>`;
 }
 
 function renderProjectCards(): string {
@@ -598,7 +633,7 @@ function kitRow(p: Project, k: Kit): string {
   const desc = kitDesc(k);
   const anyActive = activeInKit > 0;
   const dotCls = empty ? 'warn' : anyActive ? 'on' : '';
-  return `<li class="card kit-card ${anyActive ? 'kit-on' : 'kit-off'}">
+  return `<li class="card kit-card ${anyActive ? 'kit-on' : 'kit-off'}${expanded ? ' kit-expanded' : ''}">
     <div class="kit-card-top">
       <div class="kit-card-head">
         <span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo', k.logoDark)}</span>
@@ -614,7 +649,7 @@ function kitRow(p: Project, k: Kit): string {
       ${skillPill}
       <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="kit" data-pop-id="${esc(k.id)}" aria-label="${esc(t('details'))}">i</button>
     </div>
-    ${expanded ? renderSkillChips(k, p) : ''}
+    ${expanded ? `<div class="kit-drawer">${renderSkillChips(k, p)}</div>` : ''}
   </li>`;
 }
 
@@ -717,7 +752,7 @@ function renderOutsideCard(k: Kit): string {
     : '';
   const desc = kitDesc(k);
   const dotCls = !s?.on && missing.length ? 'warn' : s?.on ? 'on' : '';
-  return `<li class="card kit-card ${s?.on ? 'kit-on' : 'kit-off'}">
+  return `<li class="card kit-card ${s?.on ? 'kit-on' : 'kit-off'}${expanded ? ' kit-expanded' : ''}">
     <div class="kit-card-top">
       <div class="kit-card-head">
         <span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo', k.logoDark)}</span>
@@ -731,7 +766,7 @@ function renderOutsideCard(k: Kit): string {
       ${pill}
       <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="outside" data-pop-id="${esc(k.id)}" aria-label="${esc(t('details'))}">i</button>
     </div>
-    ${expanded ? renderSkillChips(k) : ''}
+    ${expanded ? `<div class="kit-drawer">${renderSkillChips(k)}</div>` : ''}
   </li>`;
 }
 
@@ -1164,6 +1199,42 @@ async function saveKitsFromModal() {
   }
 }
 
+async function wrapMcp(name: string) {
+  if (busy) return;
+  busy = true;
+  render();
+  try {
+    const next = await call('app_wrap_mcp', {name});
+    if (next) {
+      report = next;
+      pluginsOpen = true;
+      const n = next.note;
+      toast(t('toast_mcp_wrapped', {name: String(n?.name || name), plugin: String(n?.plugin || name)}));
+    }
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function unwrapMcp(pluginId: string) {
+  if (busy) return;
+  busy = true;
+  render();
+  try {
+    const next = await call('app_unwrap_mcp', {pluginId});
+    if (next) {
+      report = next;
+      pluginsOpen = true;
+      const n = next.note;
+      toast(t('toast_mcp_unwrapped', {name: String(n?.name || pluginId)}));
+    }
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
 async function checkUpdates() {
   if (updateBusy || busy) return;
   updateBusy = 'check';
@@ -1450,6 +1521,10 @@ document.addEventListener('click', (e) => {
   const el = target.closest<HTMLElement>('[data-go],[data-act]');
   if (!el) {
     if (!target.closest('#popover')) closePopover();
+    if (expandedKits.size && !target.closest('.kit-card.kit-expanded')) {
+      expandedKits.clear();
+      render();
+    }
     return;
   }
   const act = el.dataset.act;
@@ -1495,14 +1570,17 @@ document.addEventListener('click', (e) => {
   }
   else if (act === 'close-modal') closeModal();
   else if (act === 'save-kits') void saveKitsFromModal();
+  else if (act === 'wrap-mcp' && el.dataset.mcp) void wrapMcp(el.dataset.mcp);
+  else if (act === 'unwrap-mcp' && el.dataset.plugin) void unwrapMcp(el.dataset.plugin);
   else if (act === 'retry') void loadInitial();
   else if (act === 'ask-restore') { confirmRestore = true; render(); }
   else if (act === 'cancel-restore') { confirmRestore = false; render(); }
   else if (act === 'confirm-restore') void restoreDefaults();
   else if (act === 'toggle-skills' && el.dataset.kit) {
     closePopover();
-    if (expandedKits.has(el.dataset.kit)) expandedKits.delete(el.dataset.kit);
-    else expandedKits.add(el.dataset.kit);
+    const wasOpen = expandedKits.has(el.dataset.kit);
+    expandedKits.clear();
+    if (!wasOpen) expandedKits.add(el.dataset.kit);
     render();
   }
 });
@@ -1515,6 +1593,10 @@ document.addEventListener('keydown', (e) => {
     } else if (!$('#popover').hidden) {
       e.preventDefault();
       closePopover();
+    } else if (expandedKits.size) {
+      e.preventDefault();
+      expandedKits.clear();
+      render();
     }
     return;
   }
