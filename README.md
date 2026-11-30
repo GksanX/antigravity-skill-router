@@ -8,6 +8,8 @@ An [Antigravity](https://antigravity.google) Plugin that routes your **personal 
 
 Every Skill or Plugin loaded into a conversation adds instructions and tool schemas to the agent's context. Skill Router detects each Project's files and dependencies and writes native `.agents/skills.json` / `.agents/plugins.json` (`exclude`) so each Project loads only what it needs. Global Plugin master switches stay 100% managed by Antigravity **Settings → Customizations → Plugins**, with zero conflict.
 
+![Skill Router Panel](assets/preview.png)
+
 ## Features
 
 - **Works out of the box (Zero surprise)**: Every personal Skill and globally-enabled Plugin defaults to ON (matching stock Antigravity) and is immediately toggleable per Project, even before creating `kits.json`.
