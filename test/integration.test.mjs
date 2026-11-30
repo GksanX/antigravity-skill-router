@@ -138,7 +138,7 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
     for (const expected of [
       'skill_router', 'app_get_report', 'app_set_kit', 'app_reset_pins',
       'app_set_ignored', 'app_rescan', 'app_reset_all', 'app_read_file',
-      'app_save_kits', 'app_check_update', 'app_apply_update',
+      'app_save_kits', 'app_check_update', 'app_apply_update', 'app_set_locale',
     ]) {
       assert.ok(names.includes(expected), `missing tool: ${expected}`);
     }
@@ -147,6 +147,19 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
     const updCheck = await rpc('tools/call', {name: 'app_check_update', arguments: {}});
     assert.ok(!updCheck.result.isError);
     assert.ok(typeof updCheck.result.structuredContent.update.status === 'string');
+
+    // Persisted UI language preference round-trips via prefs.json and rejects invalid locales
+    const setVi = await rpc('tools/call', {name: 'app_set_locale', arguments: {locale: 'vi'}});
+    assert.equal(setVi.result.structuredContent.locale, 'vi');
+    const repVi = await rpc('tools/call', {name: 'app_get_report', arguments: {}});
+    assert.equal(repVi.result.structuredContent.locale, 'vi');
+    assert.match(repVi.result.structuredContent.repoUrl, /^https:\/\/github\.com\//);
+    const badLoc = await rpc('tools/call', {name: 'app_set_locale', arguments: {locale: 'xx-INVALID'}});
+    assert.equal(badLoc.result.isError, true);
+    const setAuto = await rpc('tools/call', {name: 'app_set_locale', arguments: {locale: 'auto'}});
+    assert.equal(setAuto.result.structuredContent.locale, null);
+    const repAuto = await rpc('tools/call', {name: 'app_get_report', arguments: {}});
+    assert.equal(repAuto.result.structuredContent.locale, null);
 
     const resList = await rpc('resources/list');
     assert.equal(resList.result.resources[0].uri, 'ui://skill-router/app.html');
@@ -177,6 +190,25 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
     kitsNow.plugins = [];
     const savedKits = await rpc('tools/call', {name: 'app_save_kits', arguments: {content: JSON.stringify(kitsNow, null, 2)}});
     assert.equal(savedKits.result.structuredContent.note.code, 'kits_saved');
+
+    // Toggle an individual Skill INSIDE a Kit (beta-skill inside Kit beta) OFF, then reset via parent Kit
+    const hideBetaSkill = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'skill:beta-skill', value: 'off'}});
+    assert.ok(!hideBetaSkill.result.isError);
+    const p2AfterSkillOff = hideBetaSkill.result.structuredContent.projects.find((p) => p.path === projects[1]);
+    assert.equal(p2AfterSkillOff.kits.beta.on, true);
+    assert.deepEqual(p2AfterSkillOff.kits.beta.skills, []);
+    assert.equal(p2AfterSkillOff.kits.beta.skillStates['beta-skill'].user, false);
+    assert.ok(JSON.parse(fs.readFileSync(path.join(projects[1], '.agents', 'skills.json'), 'utf8')).exclude.includes('beta-skill'));
+
+    // Toggling parent Kit beta back to auto clears its child skill pin cleanly
+    const resetBetaKit = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'beta', value: 'auto'}});
+    const p2AfterKitAuto = resetBetaKit.result.structuredContent.projects.find((p) => p.path === projects[1]);
+    assert.deepEqual(p2AfterKitAuto.kits.beta.skills, ['beta-skill']);
+    assert.equal(p2AfterKitAuto.kits.beta.skillStates['beta-skill'].user, null);
+
+    // Reject prototype-chain values in app_set_kit
+    const badVal = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'alpha', value: 'toString'}});
+    assert.equal(badVal.result.isError, true);
 
     // Pin alpha ON in project-2
     const pinned = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'alpha', value: 'on'}});
@@ -245,7 +277,11 @@ test('i18n has 100% key and placeholder parity across all 12 locales with zero u
 
   // Every key in `en` must be referenced in app/app.ts (directly or via dynamic prefixes)
   const appTs = fs.readFileSync(path.join(ROOT, 'app', 'app.ts'), 'utf8');
-  const dynamicAllowed = new Set(['w_project_missing', 'n_kits_file_error', 'n_kits_missing_skills', 'n_projects_missing', 'why_personal', 'why_missing']);
+  const dynamicAllowed = new Set([
+    'w_project_missing', 'w_ignored_has_excludes', 'n_kits_file_error',
+    'n_kits_missing_skills', 'n_kits_duplicate_skills', 'n_projects_missing',
+    'why_personal', 'why_missing',
+  ]);
   const unused = enKeys.filter((k) => !dynamicAllowed.has(k) && !appTs.includes(`'${k}'`));
   assert.deepEqual(unused, [], `unused i18n keys: ${unused.join(', ')}`);
 });

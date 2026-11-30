@@ -14,7 +14,7 @@ Skill Router keeps each Antigravity Project's `.agents/skills.json` and `.agents
 
 ## Show or change Kits and Plugins
 
-- Open the panel with the `skill_router` tool (pass `project` to focus one Project). The user can switch Kits, individual personal Skills, and globally-enabled Plugins per Project, expand any Kit to see its Skills, inspect Project Rule files or edit `kits.json` directly inside the panel, reset manual pins, pause/resume routing per Project, or restore Antigravity defaults across all Projects. Each change saves at once (no restart needed) and applies from the next new conversation.
+- Open the panel with the `skill_router` tool (pass `project` to focus one Project). The user can switch Kits, individual personal Skills (including toggling individual Skills inside an expanded Kit), and globally-enabled Plugins per Project, inspect Project Rule files or edit `kits.json` directly inside the panel, reset manual pins, pause/resume routing per Project, switch UI language, check for GitHub updates, or restore Antigravity defaults across all Projects. Each change saves at once (no restart needed) and applies from the next new conversation.
 - Do not edit `<project>/.agents/skills.json` or `<project>/.agents/plugins.json` by hand. The router rewrites managed excludes (while preserving any custom `entries`, `inherits`, or user `exclude` rules).
 
 ## Command line

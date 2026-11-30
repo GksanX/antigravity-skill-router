@@ -294,6 +294,101 @@ test('detects app icons from standard paths & index.html, blocks traversal, and 
   const huge = path.join(tmp, 'proj-huge-icon');
   mk(path.join(huge, 'icon.png'), Buffer.alloc(60000, 1));
   assert.equal(router.projectLogo(huge), null);
+
+  // Inline data:image/svg+xml favicon in index.html (including >600 chars & raw <svg>, rejecting unsafe <script>/base64)
+  const withDataUri = path.join(tmp, 'proj-data-uri');
+  const pad = 'a'.repeat(700);
+  mk(path.join(withDataUri, 'index.html'), `<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' data-p='${pad}'/>">`);
+  assert.ok(router.projectLogo(withDataUri)?.startsWith('data:image/svg+xml,'));
+
+  const withUnsafeDataUri = path.join(tmp, 'proj-unsafe-uri');
+  mk(path.join(withUnsafeDataUri, 'index.html'), `<link rel="icon" href="data:image/svg+xml,%3Csvg%3E%3Cscript%3Ealert(1)%3C/script%3E%3C/svg%3E">`);
+  assert.equal(router.projectLogo(withUnsafeDataUri), null);
+
+  const withUnsafeB64 = path.join(tmp, 'proj-unsafe-b64');
+  const evilB64 = Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64');
+  mk(path.join(withUnsafeB64, 'index.html'), `<link rel="icon" href="data:image/svg+xml;base64,${evilB64}">`);
+  assert.equal(router.projectLogo(withUnsafeB64), null);
+
+  // Symlink escape outside project root must be blocked
+  const withSymlinkEscape = path.join(tmp, 'proj-symlink-escape');
+  fs.mkdirSync(path.join(withSymlinkEscape, 'public'), {recursive: true});
+  try {
+    fs.symlinkSync(path.join(tmp, 'outside.svg'), path.join(withSymlinkEscape, 'public', 'favicon.svg'));
+    assert.equal(router.projectLogo(withSymlinkEscape), null);
+  } catch { /* skip on platforms without symlink permission */ }
+
+  // Theme-aware light/dark icons via media="(prefers-color-scheme: dark)"
+  const withDarkHtml = path.join(tmp, 'proj-dark-html');
+  mk(path.join(withDarkHtml, 'public', 'favicon.svg'), '<svg id="light"/>');
+  mk(path.join(withDarkHtml, 'public', 'favicon-dark.svg'), '<svg id="dark"/>');
+  mk(
+    path.join(withDarkHtml, 'index.html'),
+    `<link rel="icon" href="/favicon.svg" media="(prefers-color-scheme: light)">
+     <link rel="icon" href="/favicon-dark.svg" media="(prefers-color-scheme: dark)">`,
+  );
+  const darkPair = router.projectLogoPair(withDarkHtml);
+  assert.ok(darkPair?.src?.includes(Buffer.from('<svg id="light"/>').toString('base64')));
+  assert.ok(darkPair?.darkSrc?.includes(Buffer.from('<svg id="dark"/>').toString('base64')));
+
+  // Web app manifest + shallow scan for custom-named icons
+  const withManifest = path.join(tmp, 'proj-manifest');
+  mk(path.join(withManifest, 'public', 'manifest.webmanifest'), JSON.stringify({icons: [{src: '/brand-64.svg', sizes: '64x64'}]}));
+  mk(path.join(withManifest, 'public', 'brand-64.svg'), '<svg id="mf"/>');
+  assert.ok(router.projectLogo(withManifest)?.includes(Buffer.from('<svg id="mf"/>').toString('base64')));
+
+  const withCustomAsset = path.join(tmp, 'proj-custom-asset');
+  mk(path.join(withCustomAsset, 'assets', 'my-app-launcher.png'), Buffer.from([137, 80, 78, 71]));
+  assert.ok(router.projectLogo(withCustomAsset)?.startsWith('data:image/png;base64,'));
+});
+
+test('detects light/dark Plugin logos, emoji Plugin icons, and Skill frontmatter/file icons', () => {
+  const plugThemeDir = path.join(cfg, 'plugins', 'theme-plugin');
+  mk(path.join(plugThemeDir, 'plugin.json'), JSON.stringify({name: 'theme-plugin', logo: 'assets/logo.svg'}));
+  mk(path.join(plugThemeDir, 'assets', 'logo.svg'), '<svg id="default"/>');
+  mk(path.join(plugThemeDir, 'assets', 'logo-light.svg'), '<svg id="pl-light"/>');
+  mk(path.join(plugThemeDir, 'assets', 'logo-dark.svg'), '<svg id="pl-dark"/>');
+  const plInfo = router.pluginLogo('theme-plugin');
+  assert.ok(plInfo?.src?.includes(Buffer.from('<svg id="pl-light"/>').toString('base64')));
+  assert.ok(plInfo?.darkSrc?.includes(Buffer.from('<svg id="pl-dark"/>').toString('base64')));
+
+  const plugEmojiDir = path.join(cfg, 'plugins', 'emoji-plugin');
+  mk(path.join(plugEmojiDir, 'plugin.json'), JSON.stringify({name: 'emoji-plugin', icon: '🪨'}));
+  const emojiInfo = router.pluginLogo('emoji-plugin');
+  assert.equal(emojiInfo?.src, null);
+  assert.equal(emojiInfo?.icon, '🪨');
+
+  // Skill frontmatter emoji + local icon file
+  const skDir = path.join(cfg, 'skills', 'icon-skill');
+  mk(path.join(skDir, 'SKILL.md'), '---\nname: icon-skill\nicon: ⚡\ndescription: Fast helper\n---\n');
+  mk(path.join(skDir, 'icon.svg'), '<svg id="sk-light"/>');
+  mk(path.join(skDir, 'icon-dark.svg'), '<svg id="sk-dark"/>');
+  const rep = router.buildReport();
+  const solo = rep.kits.find((k) => k.id === 'skill:icon-skill');
+  assert.equal(solo?.icon, '⚡');
+  assert.ok(solo?.logo?.includes(Buffer.from('<svg id="sk-light"/>').toString('base64')));
+  assert.ok(solo?.logoDark?.includes(Buffer.from('<svg id="sk-dark"/>').toString('base64')));
+  assert.equal(rep.skillIcons['icon-skill']?.icon, '⚡');
+  assert.ok(rep.skillIcons['icon-skill']?.logo);
+
+  const plugAsciiIconDir = path.join(cfg, 'plugins', 'ascii-icon-plugin');
+  mk(path.join(plugAsciiIconDir, 'plugin.json'), JSON.stringify({name: 'ascii-icon-plugin', icon: 'terminal'}));
+  assert.equal(router.pluginLogo('ascii-icon-plugin'), null);
+
+  const plugIconDarkDir = path.join(cfg, 'plugins', 'icon-dark-plugin');
+  mk(path.join(plugIconDarkDir, 'plugin.json'), JSON.stringify({name: 'icon-dark-plugin', icon: 'assets/icon.svg', iconDark: 'assets/icon-dark.svg'}));
+  mk(path.join(plugIconDarkDir, 'assets', 'icon.svg'), '<svg id="i-light"/>');
+  mk(path.join(plugIconDarkDir, 'assets', 'icon-dark.svg'), '<svg id="i-dark"/>');
+  const iconDarkInfo = router.pluginLogo('icon-dark-plugin');
+  assert.ok(iconDarkInfo?.src?.includes(Buffer.from('<svg id="i-light"/>').toString('base64')));
+  assert.ok(iconDarkInfo?.darkSrc?.includes(Buffer.from('<svg id="i-dark"/>').toString('base64')));
+
+  // Clean up test fixtures so subsequent tests see the original environment
+  fs.rmSync(plugThemeDir, {recursive: true, force: true});
+  fs.rmSync(plugEmojiDir, {recursive: true, force: true});
+  fs.rmSync(plugAsciiIconDir, {recursive: true, force: true});
+  fs.rmSync(plugIconDarkDir, {recursive: true, force: true});
+  fs.rmSync(skDir, {recursive: true, force: true});
 });
 
 test('routes globally-enabled Plugins per Project via .agents/plugins.json and reverts cleanly', () => {
@@ -335,6 +430,64 @@ test('readAllowedFile & saveKitsFile enforce strict allowlist and validate JSON'
   assert.throws(() => router.readAllowedFile('/etc/passwd'), /Only kits\.json/);
   assert.throws(() => router.saveKitsFile('{bad json'), /Invalid JSON/);
   assert.throws(() => router.saveKitsFile('[]'), /JSON object/);
+});
+
+test('supports per-skill overrides inside a Kit without breaking Kit-level sync', () => {
+  // In projVideo, "video" Kit (video-director, motion-studio) is auto-ON.
+  // Turn OFF only motion-studio individually -> motion-studio excluded, video-director remains ON!
+  router.setOverride(projVideo, 'skill:motion-studio', false);
+  router.runSync([projVideo]);
+  const videoCfg = JSON.parse(fs.readFileSync(path.join(projVideo, '.agents', 'skills.json'), 'utf8'));
+  assert.deepEqual(videoCfg.exclude, ['motion-studio']);
+
+  const rep = router.buildReport();
+  const pv = rep.projects.find((p) => p.name === 'Video');
+  assert.equal(pv.kits.video.on, true);
+  assert.deepEqual(pv.kits.video.skills, ['video-director']);
+  assert.equal(pv.kits.video.skillStates['motion-studio'].on, false);
+  assert.equal(pv.kits.video.skillStates['motion-studio'].user, false);
+  assert.equal(pv.kits.video.skillStates['video-director'].on, true);
+  assert.equal(pv.activeSkillCount, 4);
+  assert.equal(rep.skillDescriptions['motion-studio'], 'Render 2.5D motion.');
+
+  // In projPlain, "video" Kit is auto-OFF. Turn ON only video-director individually!
+  router.setOverride(projPlain, 'skill:video-director', true);
+  router.runSync([projPlain]);
+  const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
+  assert.ok(!plainCfg.exclude.includes('video-director'));
+  assert.ok(plainCfg.exclude.includes('motion-studio'));
+
+  // Clearing overrides restores clean state
+  router.clearOverrides([projVideo, projPlain]);
+  router.runSync([projVideo, projPlain]);
+});
+
+test('preserves inherits:false and unknown keys in .agents/skills.json and keeps withKits auto consistent', () => {
+  const projInherits = path.join(tmp, 'proj-inherits');
+  mk(path.join(projInherits, 'production.json'), '{}');
+  mk(path.join(projInherits, '.agents', 'skills.json'), JSON.stringify({inherits: false, $schema: 'https://example.com/s.json'}));
+  router.runSync([projInherits]);
+  const afterSync = JSON.parse(fs.readFileSync(path.join(projInherits, '.agents', 'skills.json'), 'utf8'));
+  assert.equal(afterSync.inherits, false);
+  assert.equal(afterSync.$schema, 'https://example.com/s.json');
+
+  // Pinning video ON and writing (withKits: ['video']) OFF: writing.auto must be true (matching its signals!)
+  router.setOverride(projPlain, 'video', true);
+  router.setOverride(projPlain, 'writing', false);
+  const {kits} = router.loadKits();
+  const eff = router.effectiveKits(projPlain, kits);
+  assert.equal(eff.writing.auto, true);
+  assert.ok(eff.writing.signals.includes('kit: video'));
+  router.clearOverrides([projPlain]);
+
+  // Manual .skills-router-ignore with leftover managed excludes surfaces ignored_has_excludes warning
+  router.runSync([projPlain]);
+  const manualIgnore = path.join(projPlain, '.agents', '.skills-router-ignore');
+  fs.writeFileSync(manualIgnore, '');
+  const repManual = router.buildReport();
+  const pPlain = repManual.projects.find((p) => p.name === 'Plain');
+  assert.ok(pPlain.warnings.some((w) => w.code === 'ignored_has_excludes'));
+  fs.unlinkSync(manualIgnore);
 });
 
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));

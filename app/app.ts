@@ -10,13 +10,17 @@ import {LOCALES, resolveLocale, type Dict} from './i18n';
 declare const __APP_VERSION__: string | undefined;
 
 type Text = string | Record<string, string>;
+type SkillIconInfo = {icon?: string | null; logo?: string | null; logoDark?: string | null};
 type Kit = {
-  id: string; kind: 'kit' | 'skill'; name: Text; icon: string; description: Text;
+  id: string; kind: 'kit' | 'skill'; name: Text; icon: string;
+  logo?: string | null; logoDark?: string | null; description: Text;
   skills: string[]; missingSkills?: string[];
 };
+type SkillPinState = {on: boolean; user: boolean | null};
 type KitState = {
   on: boolean; auto: boolean; user: boolean | null; empty?: boolean;
   signals: string[]; looksFor: string[]; skills: string[];
+  skillStates?: Record<string, SkillPinState>;
 };
 type PluginState = {
   on: boolean; auto: boolean; user: boolean | null; locked: boolean;
@@ -25,17 +29,22 @@ type PluginState = {
 type Rule = {file: string; path: string; size: number};
 type Msg = {code: string; [k: string]: unknown};
 type PluginInfo = {
-  id: string; name: string; description: string; logo?: string | null;
+  id: string; name: string; description: string;
+  logo?: string | null; logoDark?: string | null; icon?: string | null;
   enabled: boolean; locked?: boolean; hasRule?: boolean;
 };
 type Project = {
-  id: string; name: string; path: string; logo?: string | null; ignored: boolean; missing: boolean;
+  id: string; name: string; path: string; logo?: string | null; logoDark?: string | null;
+  ignored: boolean; missing: boolean;
   kits: Record<string, KitState>; plugins?: Record<string, PluginState>;
   activeSkillCount: number; totalSkillCount: number;
   found: string[]; rules: Rule[]; warnings: Msg[];
 };
 type Report = {
-  version: string; hasKitsFile?: boolean; totalPersonalSkills: number;
+  version: string; locale?: string | null; repoUrl?: string | null;
+  hasKitsFile?: boolean; totalPersonalSkills: number;
+  skillDescriptions?: Record<string, string>;
+  skillIcons?: Record<string, SkillIconInfo>;
   kits: Kit[]; projects: Project[];
   outside: Record<string, {on: boolean; why: 'personal' | 'missing'}>;
   plugins: PluginInfo[];
@@ -54,7 +63,22 @@ type UpdateInfo = {
 };
 type View = {kind: 'overview'} | {kind: 'outside'} | {kind: 'project'; path: string};
 
-const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.0';
+const LOCALE_LABELS: Array<[string, string]> = [
+  ['en', 'English'],
+  ['vi', 'Tiếng Việt'],
+  ['zh-CN', '简体中文'],
+  ['zh-TW', '繁體中文'],
+  ['ja', '日本語'],
+  ['ko', '한국어'],
+  ['es', 'Español'],
+  ['fr', 'Français'],
+  ['de', 'Deutsch'],
+  ['pt-BR', 'Português (BR)'],
+  ['ru', 'Русский'],
+  ['id', 'Bahasa Indonesia'],
+];
+
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.6.0';
 const app = new App({name: 'Skill Router', version: APP_VERSION}, {});
 
 let report: Report | null = null;
@@ -62,7 +86,9 @@ let view: View = {kind: 'overview'};
 let busy = false;
 let toastTimer = 0;
 let undoAction: (() => void) | null = null;
-let locale = resolveLocale(navigator.language);
+let hostLocale: string | undefined = navigator.language;
+let userLocale: string | null = null;
+let locale = resolveLocale(hostLocale);
 let dict: Dict = LOCALES[locale];
 let pluginsOpen = false;
 let confirmRestore = false;
@@ -70,7 +96,9 @@ let projectQuery = '';
 let kitQuery = '';
 let modalFile: OpenedFile | null = null;
 let modalError = '';
+let updateModalOpen = false;
 let canOpenAuxPane = false;
+let canOpenLinks = false;
 let updateInfo: UpdateInfo | null = null;
 let updateBusy: 'check' | 'apply' | null = null;
 const expandedKits = new Set<string>();
@@ -96,14 +124,46 @@ function itemDisplayName(itemId: string): string {
     const pid = itemId.slice('plugin:'.length);
     return pluginById(pid)?.name || pid;
   }
-  return kitName(kitById(itemId)) || itemId;
+  const hit = kitById(itemId);
+  if (hit) return kitName(hit) || itemId;
+  if (itemId.startsWith('skill:')) return itemId.slice('skill:'.length);
+  return itemId;
 }
-function setLocale(tag: string | undefined) {
-  locale = resolveLocale(tag);
-  dict = LOCALES[locale];
-  document.documentElement.lang = locale;
+function localeOptionsHtml(): string {
+  return (
+    `<option value="auto">🌐 ${esc(t('lang_auto'))}</option>` +
+    LOCALE_LABELS.map(([code, label]) => `<option value="${code}">${esc(label)}</option>`).join('')
+  );
+}
+function syncChromeControls() {
   $('#picker-label').textContent = t('pick_project');
   $('#nav').setAttribute('aria-label', t('projects'));
+  const hasUpd = updateInfo?.status === 'update_available' || updateInfo?.status === 'manual_update';
+  const reloadBar = document.getElementById('btn-reload-bar') as HTMLButtonElement | null;
+  if (reloadBar) {
+    reloadBar.disabled = busy || Boolean(updateBusy);
+    reloadBar.title = t('reload_title');
+    reloadBar.setAttribute('aria-label', t('reload_title'));
+  }
+  const updBar = document.getElementById('btn-update-bar') as HTMLButtonElement | null;
+  if (updBar) {
+    updBar.disabled = busy;
+    updBar.title = t('updates');
+    updBar.setAttribute('aria-label', t('updates'));
+    updBar.classList.toggle('has-upd', Boolean(hasUpd));
+  }
+  const langBar = document.getElementById('lang-picker-bar') as HTMLSelectElement | null;
+  if (langBar) {
+    langBar.setAttribute('aria-label', t('language'));
+    langBar.innerHTML = localeOptionsHtml();
+    langBar.value = userLocale ?? 'auto';
+  }
+}
+function applyEffectiveLocale() {
+  locale = resolveLocale(userLocale ?? hostLocale ?? navigator.language);
+  dict = LOCALES[locale];
+  document.documentElement.lang = locale;
+  syncChromeControls();
 }
 
 function msgText(m: Msg): string {
@@ -111,7 +171,7 @@ function msgText(m: Msg): string {
   if (typeof m.kit === 'string') p.kit = kitName(kitById(m.kit)) || m.kit;
   if (Array.isArray(m.names)) p.names = list(m.names);
   if (Array.isArray(m.skills)) p.skills = list(m.skills);
-  const prefix = m.code === 'project_missing' ? 'w_' : 'n_';
+  const prefix = m.code === 'project_missing' || m.code === 'ignored_has_excludes' ? 'w_' : 'n_';
   return t(prefix + m.code, p);
 }
 
@@ -128,19 +188,25 @@ function sortedProjects(): Project[] {
   return [...(report?.projects ?? [])].sort((a, b) => a.name.localeCompare(b.name, locale));
 }
 function onKits(p: Project): Kit[] {
-  return (report?.kits ?? []).filter((k) => p.kits[k.id]?.on);
+  return (report?.kits ?? []).filter((k) => (p.kits[k.id]?.skills.length ?? 0) > 0);
 }
 function pinnedCount(p: Project): number {
   const kitPins = Object.values(p.kits).filter((k) => k.user !== null).length;
+  const childSkillPins = new Set<string>();
+  for (const k of report?.kits ?? []) {
+    if (k.kind !== 'kit') continue;
+    const states = p.kits[k.id]?.skillStates ?? {};
+    for (const [s, st] of Object.entries(states)) if (st.user !== null) childSkillPins.add(s);
+  }
   const pluginPins = Object.values(p.plugins ?? {}).filter((pl) => pl.user !== null).length;
-  return kitPins + pluginPins;
+  return kitPins + childSkillPins.size + pluginPins;
 }
 function projectIcon(p: Project): string {
   if (p.missing) return '⚠️';
   if (p.ignored) return '⏸️';
   const on = onKits(p);
   const specific = on.find((k) => k.kind === 'kit' && !p.kits[k.id]?.signals.includes('always'));
-  return (specific ?? on.find((k) => k.kind === 'kit'))?.icon ?? '📁';
+  return specific?.icon ?? '📁';
 }
 function signalText(s: string): string {
   const m = /^(path|folder|file name|kit): (.*)$/.exec(s);
@@ -166,12 +232,25 @@ function matchesKit(k: Kit, query: string): boolean {
 
 // ---------- rendering ----------
 
-function renderIcon(logo: string | null | undefined, fallback: string, cls: string): string {
-  if (logo) return `<img class="${cls}" src="${esc(logo)}" alt="" decoding="async" data-fallback="${esc(fallback)}">`;
+function renderIcon(logo: string | null | undefined, fallback: string, cls: string, logoDark?: string | null): string {
+  if (logo && logoDark && logoDark !== logo) {
+    return `<span class="logo-pair"><img class="${cls} logo-light" src="${esc(logo)}" alt="" decoding="async" data-fallback="${esc(fallback)}"><img class="${cls} logo-dark" src="${esc(logoDark)}" alt="" decoding="async" data-fallback="${esc(fallback)}"></span>`;
+  }
+  if (logo) return `<img class="${cls} logo-single" src="${esc(logo)}" alt="" decoding="async" data-fallback="${esc(fallback)}">`;
   return esc(fallback);
 }
 
+function renderSkillMiniIcon(skillName: string): string {
+  const info = report?.skillIcons?.[skillName];
+  if (!info) return '';
+  if (info.logo) return renderIcon(info.logo, info.icon || '', 'chip-logo', info.logoDark);
+  return info.icon ? `<span aria-hidden="true">${esc(info.icon)}</span>` : '';
+}
+
 function renderNav() {
+  const prevNavScroll = document.querySelector('#nav .nav-scroll')?.scrollTop ?? 0;
+  const ver = report?.version || APP_VERSION;
+  const hasUpd = updateInfo?.status === 'update_available' || updateInfo?.status === 'manual_update';
   const items = sortedProjects()
     .map((p) => {
       const current = view.kind === 'project' && view.path === p.path;
@@ -183,23 +262,48 @@ function renderNav() {
             ? `<span class="nav-meta" title="${esc(t('using_skills', {on: p.activeSkillCount, total: p.totalSkillCount}))}">${p.activeSkillCount}</span>`
             : '';
       return `<li><button class="nav" data-go="project" data-path="${esc(p.path)}"${current ? ' aria-current="page"' : ''} title="${esc(p.name)}">
-        <span class="nav-ico" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'nav-logo')}</span><span class="nav-name">${esc(p.name)}</span>${badge}</button></li>`;
+        <span class="nav-ico" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'nav-logo', p.logoDark)}</span><span class="nav-name">${esc(p.name)}</span>${badge}</button></li>`;
     })
     .join('');
   $('#nav').innerHTML = `
-    <div class="brand"><strong>Skill Router</strong><span class="muted small">${esc(t('subtitle'))}</span></div>
-    <button class="nav" data-go="overview"${view.kind === 'overview' ? ' aria-current="page"' : ''}>🏠 <span class="nav-name">${esc(t('overview'))}</span></button>
-    <h2 class="nav-head">${esc(t('projects'))}</h2>
-    <ul class="nav-list">${items}</ul>
-    <h2 class="nav-head">${esc(t('other'))}</h2>
-    <button class="nav" data-go="outside"${view.kind === 'outside' ? ' aria-current="page"' : ''}>💬 <span class="nav-name">${esc(t('outside'))}</span></button>`;
+    <div class="brand">
+      <div class="brand-top"><strong>Skill Router</strong><span class="ver-pill">v${esc(ver)}</span></div>
+      <span class="muted small">${esc(t('subtitle'))}</span>
+    </div>
+    <div class="nav-scroll">
+      <button class="nav" data-go="overview"${view.kind === 'overview' ? ' aria-current="page"' : ''}><span class="nav-ico" aria-hidden="true">🏠</span><span class="nav-name">${esc(t('overview'))}</span></button>
+      <h2 class="nav-head">${esc(t('projects'))}</h2>
+      <ul class="nav-list">${items}</ul>
+      <h2 class="nav-head">${esc(t('other'))}</h2>
+      <button class="nav" data-go="outside"${view.kind === 'outside' ? ' aria-current="page"' : ''}><span class="nav-ico" aria-hidden="true">💬</span><span class="nav-name">${esc(t('outside'))}</span></button>
+    </div>
+    <div class="nav-foot">
+      <div class="nav-actions">
+        <button type="button" class="nav-btn" id="btn-reload-nav" data-act="reload" title="${esc(t('reload_title'))}" ${busy || updateBusy ? 'disabled' : ''}>${esc(t('reload'))}</button>
+        <button type="button" class="nav-btn${hasUpd ? ' has-upd' : ''}" id="btn-update-nav" data-act="open-update" title="${esc(t('updates'))}" ${busy ? 'disabled' : ''}>⬇ ${esc(t('updates'))}</button>
+      </div>
+      <select id="lang-picker-nav" class="lang-select" aria-label="${esc(t('language'))}">${localeOptionsHtml()}</select>
+    </div>`;
+  const navScroll = document.querySelector('#nav .nav-scroll');
+  if (navScroll) navScroll.scrollTop = prevNavScroll;
+  const langNav = document.getElementById('lang-picker-nav') as HTMLSelectElement | null;
+  if (langNav) langNav.value = userLocale ?? 'auto';
 
   const sel = $<HTMLSelectElement>('#picker');
   sel.innerHTML =
     `<option value="overview">🏠 ${esc(t('overview'))}</option>` +
-    sortedProjects().map((p) => `<option value="p:${esc(p.path)}">${projectIcon(p)} ${esc(p.name)}</option>`).join('') +
+    sortedProjects().map((p) => `<option value="p:${esc(p.path)}">${esc(projectIcon(p))} ${esc(p.name)}</option>`).join('') +
     `<option value="outside">💬 ${esc(t('outside'))}</option>`;
   sel.value = view.kind === 'project' ? `p:${view.path}` : view.kind;
+  syncChromeControls();
+}
+
+function pluginReasonText(ps: PluginState): string {
+  const mine = ps.user !== null;
+  if (!ps.globallyEnabled) return t('plugin_global_off_hint');
+  if (ps.locked) return t('reason_always');
+  if (ps.hasRule) return `${reasonText(ps)}${mine ? ` ${t('if_auto', {state: t(ps.auto ? 'state_on' : 'state_off')})}` : ''}`;
+  return t('plugin_default_reason');
 }
 
 function pluginSwitchRow(pl: PluginInfo, ps: PluginState): string {
@@ -219,26 +323,21 @@ function pluginSwitchRow(pl: PluginInfo, ps: PluginState): string {
     badge = `<span class="badge">${esc(t(ps.hasRule ? 'badge_auto' : 'badge_default'))}</span>`;
   }
 
-  let reason: string;
-  if (!ps.globallyEnabled) {
-    reason = t('plugin_global_off_hint');
-  } else if (ps.locked) {
-    reason = t('reason_always');
-  } else if (ps.hasRule) {
-    reason = `${reasonText(ps)}${mine ? ` ${t('if_auto', {state: t(ps.auto ? 'state_on' : 'state_off')})}` : ''}`;
-  } else {
-    reason = t('plugin_default_reason');
-  }
-
-  return `<li class="kit ${ps.on ? 'kit-on' : 'kit-off'}">
-    <span class="kit-icon" aria-hidden="true">${renderIcon(pl.logo, '🔌', 'kit-logo')}</span>
-    <div class="kit-body">
-      <div class="kit-title"><label for="${esc(id)}"><strong>${esc(pl.name)}</strong></label>${badge}</div>
-      ${pl.description ? `<div class="kit-desc">${esc(pl.description)}</div>` : ''}
-      <div class="kit-reason ${ps.on ? 'on' : ''}" id="${esc(id)}-d"><span class="dot" aria-hidden="true"></span><span>${esc(reason)}</span></div>
+  return `<li class="card kit-card ${ps.on ? 'kit-on' : 'kit-off'}">
+    <div class="kit-card-top">
+      <div class="kit-card-head">
+        <span class="kit-icon" aria-hidden="true">${renderIcon(pl.logo, pl.icon || '🔌', 'kit-logo', pl.logoDark)}</span>
+        <label for="${esc(id)}"><strong>${esc(pl.name)}</strong></label>
+      </div>
+      <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(itemKey)}"
+        ${ps.on ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
     </div>
-    <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(itemKey)}"
-      ${ps.on ? 'checked' : ''} ${disabled ? 'disabled' : ''} aria-describedby="${esc(id)}-d">
+    ${pl.description ? `<div class="kit-desc">${esc(pl.description)}</div>` : ''}
+    <div class="kit-card-foot">
+      <span class="status-dot ${ps.on ? 'on' : ''}" aria-hidden="true"></span>
+      ${badge}
+      <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="plugin" data-pop-id="${esc(pl.id)}" aria-label="${esc(t('details'))}">i</button>
+    </div>
   </li>`;
 }
 
@@ -258,14 +357,21 @@ function pluginsBlock(project: Project | null = null): string {
     return `<details class="card always"${pluginsOpen ? ' open' : ''}>
       <summary><strong>${esc(t('always_on'))}</strong> <span class="badge">${esc(t('plugins_count', {on: activeCount, total: plugins.length}))}</span> <span class="muted">${esc(t('plugins_project_sub'))}</span></summary>
       <p class="muted small">${esc(t('plugins_project_hint'))}</p>
-      <ul class="list always-switches">
-        <li class="kit kit-on">
-          <span class="kit-icon" aria-hidden="true">✨</span>
-          <div class="kit-body">
-            <div class="kit-title"><strong>${esc(t('builtin_tools'))}</strong><span class="badge">${esc(t('badge_required'))}</span></div>
-            <div class="kit-desc">${esc(t('builtin_tools_desc'))}</div>
+      <ul class="kit-grid always-switches">
+        <li class="card kit-card kit-on">
+          <div class="kit-card-top">
+            <div class="kit-card-head">
+              <span class="kit-icon" aria-hidden="true">✨</span>
+              <strong>${esc(t('builtin_tools'))}</strong>
+            </div>
+            <span class="state on">${esc(t('st_on'))}</span>
           </div>
-          <span class="state on">${esc(t('st_on'))}</span>
+          <div class="kit-desc">${esc(t('builtin_tools_desc'))}</div>
+          <div class="kit-card-foot">
+            <span class="status-dot on" aria-hidden="true"></span>
+            <span class="badge">${esc(t('badge_required'))}</span>
+            <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="builtin" data-pop-id="builtin" aria-label="${esc(t('details'))}">i</button>
+          </div>
         </li>
         ${rows}
       </ul>
@@ -277,11 +383,12 @@ function pluginsBlock(project: Project | null = null): string {
     .map(
       (p) => `<li class="${p.enabled ? '' : 'plugin-off'}">
         <span class="always-head">
-          ${renderIcon(p.logo, '🔌', 'always-logo')}
+          ${renderIcon(p.logo, p.icon || '🔌', 'always-logo', p.logoDark)}
           <strong>${esc(p.name)}</strong>
           <span class="state ${p.enabled ? 'on' : ''}">${esc(t(p.enabled ? 'st_on' : 'st_off'))}</span>
+          <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="plugin-global" data-pop-id="${esc(p.id)}" aria-label="${esc(t('details'))}">i</button>
         </span>
-        <span class="muted">${esc(p.description)}</span>
+        <span class="muted kit-desc">${esc(p.description)}</span>
       </li>`,
     )
     .join('');
@@ -289,7 +396,7 @@ function pluginsBlock(project: Project | null = null): string {
     <summary><strong>${esc(t('always_on'))}</strong> <span class="badge">${esc(t('plugins_count', {on: enabledCount, total: plugins.length}))}</span> <span class="muted">${esc(t('always_on_sub'))}</span></summary>
     <p class="muted small">${esc(t('always_on_hint'))}</p>
     <ul class="always-list">
-      <li><span class="always-head"><span class="always-emoji" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong><span class="state on">${esc(t('st_on'))}</span></span><span class="muted">${esc(t('builtin_tools_desc'))}</span></li>
+      <li><span class="always-head"><span class="always-emoji" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong><span class="state on">${esc(t('st_on'))}</span><button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="builtin" data-pop-id="builtin" aria-label="${esc(t('details'))}">i</button></span><span class="muted kit-desc">${esc(t('builtin_tools_desc'))}</span></li>
       ${rows}
     </ul></details>`;
 }
@@ -310,7 +417,7 @@ function renderProjectCards(): string {
         ? `<span class="muted small">${esc(t('missing_card'))}</span>`
         : p.ignored
           ? `<span class="muted small">${esc(t('ignored_card'))}</span>`
-          : visibleChips.map((k) => `<span class="chip"><span>${esc(k.icon)}</span><span>${esc(kitName(k))}</span></span>`).join('') +
+          : visibleChips.map((k) => `<span class="chip"><span>${renderIcon(k.logo, k.icon, 'chip-logo', k.logoDark)}</span><span>${esc(kitName(k))}</span></span>`).join('') +
               (extraChips > 0 ? `<span class="chip chip-more">+${extraChips}</span>` : '') ||
             `<span class="muted small">${esc(t('base_only'))}</span>`;
       const meta = p.missing || p.ignored
@@ -318,12 +425,12 @@ function renderProjectCards(): string {
         : p.warnings.length
           ? `<span class="warn-dot">${esc(t('needs_attention'))}</span>`
           : p.totalSkillCount
-            ? `<span class="pcard-count muted small" title="${esc(t('using_skills', {on: p.activeSkillCount, total: p.totalSkillCount}))}">${p.activeSkillCount}/${p.totalSkillCount}</span>`
+            ? `<span class="pcard-count muted small">${p.activeSkillCount}/${p.totalSkillCount}</span>`
             : '';
-      return `<button class="card pcard${p.missing || p.ignored ? ' pcard-muted' : ''}" data-go="project" data-path="${esc(p.path)}">
-        <span class="pcard-head"><span class="pcard-ico" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'pcard-logo')}</span><strong>${esc(p.name)}</strong>${meta}</span>
+      return `<div class="card pcard${p.missing || p.ignored ? ' pcard-muted' : ''}" role="button" tabindex="0" data-go="project" data-path="${esc(p.path)}">
+        <span class="pcard-head"><span class="pcard-ico" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'pcard-logo', p.logoDark)}</span><strong>${esc(p.name)}</strong>${meta}<button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="project" data-pop-id="${esc(p.path)}" aria-label="${esc(t('details'))}">i</button></span>
         <span class="chips">${chips}</span>
-        ${pinned ? `<span class="muted small">${esc(t('pinned_count', {n: pinned}))}</span>` : ''}</button>`;
+        ${pinned ? `<span class="muted small">${esc(t('pinned_count', {n: pinned}))}</span>` : ''}</div>`;
     })
     .join('');
   return `<div class="grid">${cards}</div>`;
@@ -345,11 +452,12 @@ function restoreFooter(): string {
   </div>`;
 }
 
-function updateCard(): string {
+function updateStatusParts() {
   const ver = report?.version || APP_VERSION;
+  const repoUrl = updateInfo?.repoUrl || report?.repoUrl || null;
   let statusClass = 'muted';
-  let statusLine = t('update_idle');
-  if (updateInfo) {
+  let statusLine = updateBusy === 'check' ? t('checking_update') : t('update_idle');
+  if (updateInfo && updateBusy !== 'check') {
     const u = updateInfo;
     if (u.status === 'up_to_date') {
       statusClass = 'upd-ok';
@@ -384,19 +492,13 @@ function updateCard(): string {
     ? `<ul class="commit-list">${updateInfo.commits.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`
     : '';
   const applyBtn = updateInfo?.canApply
-    ? `<button type="button" class="btn primary" id="btn-apply-update" data-act="apply-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'apply' ? 'updating_now' : 'update_now'))}</button>`
+    ? `<button type="button" class="btn primary" id="btn-apply-update-modal" data-act="apply-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'apply' ? 'updating_now' : 'update_now'))}</button>`
     : '';
-  return `<div class="card restore-card" id="update-card">
-    <div class="restore-copy">
-      <strong class="small">${esc(t('update_title', {version: ver}))}</strong>
-      <span class="small ${statusClass}">${esc(statusLine)}</span>
-      ${commits}
-    </div>
-    <div class="restore-actions">
-      ${applyBtn}
-      <button type="button" class="btn subtle" id="btn-check-update" data-act="check-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'check' ? 'checking_update' : 'check_update'))}</button>
-    </div>
-  </div>`;
+  const ghBtn = repoUrl
+    ? `<button type="button" class="btn subtle" data-act="open-github" data-url="${esc(repoUrl)}">${esc(t('open_github'))}</button>`
+    : '';
+  const checkBtn = `<button type="button" class="btn subtle" id="btn-check-update-modal" data-act="check-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'check' ? 'checking_update' : 'check_update'))}</button>`;
+  return {ver, statusClass, statusLine, commits, applyBtn, ghBtn, checkBtn};
 }
 
 function renderOverview(): string {
@@ -408,7 +510,7 @@ function renderOverview(): string {
   const stats = kitGroupCount
     ? t('stats_summary_kits', {projects: report!.projects.length, kits: kitGroupCount, skills: report!.totalPersonalSkills})
     : t('stats_summary', {projects: report!.projects.length, skills: report!.totalPersonalSkills});
-  const filterBox = report!.projects.length > 6
+  const filterBox = report!.projects.length > 6 || projectQuery.length > 0
     ? `<input type="search" id="project-filter" class="filter-input" value="${esc(projectQuery)}" placeholder="${esc(t('filter_projects'))}" aria-label="${esc(t('filter_projects'))}">`
     : '';
   const kitsBtn = `<button class="btn subtle" data-act="open" data-path="${esc(report!.paths.kits)}">⚙ ${esc(t('open_kits_file'))}</button>`;
@@ -417,22 +519,51 @@ function renderOverview(): string {
       <div class="head-actions">${kitsBtn}<button class="btn" data-act="rescan-all" ${busy ? 'disabled' : ''}>${esc(t('rescan_all'))}</button></div>
     </header>
     <div class="hint-bar">
-      <div class="hint-meta"><span class="stats-pill">${esc(stats)}</span><span class="muted">${esc(t('switch_hint'))}</span></div>
+      <div class="hint-meta"><span class="stats-pill">${esc(stats)}</span></div>
       ${filterBox}
     </div>
     ${notices}${emptyNote}
     <div id="overview-grid">${renderProjectCards()}</div>
     ${pluginsBlock(null)}
-    ${updateCard()}
     ${restoreFooter()}`;
 }
 
-function renderSkillChips(k: Kit): string {
+function renderSkillChips(k: Kit, p?: Project): string {
   const missing = k.missingSkills ?? [];
   if (!k.skills.length && !missing.length) return '';
-  return `<div class="skill-chips">${k.skills.map((s) => `<span class="skill-chip">${esc(s)}</span>`).join('')}${missing
-    .map((s) => `<span class="skill-chip missing" title="${esc(t('missing_skill_count', {n: missing.length}))}">! ${esc(s)}</span>`)
+  if (p && k.kind === 'kit') {
+    const ks = p.kits[k.id];
+    const buttons = k.skills
+      .map((s) => {
+        const st = ks?.skillStates?.[s] ?? {on: Boolean(ks?.on), user: null};
+        const pinned = st.user !== null;
+        return `<button type="button" class="skill-toggle ${st.on ? 'is-on' : 'is-off'}${pinned ? ' is-pin' : ''}"
+          id="sk-${esc(k.id)}-${esc(s)}" data-act="toggle-skill" data-kit="${esc(k.id)}" data-skill="${esc(s)}"
+          data-pop-kind="skill-chip" data-pop-id="${esc(`${k.id}:${s}`)}"
+          aria-pressed="${st.on}" ${busy ? 'disabled' : ''}>
+          <span class="dot" aria-hidden="true"></span>${renderSkillMiniIcon(s)}<span>${esc(s)}</span>${pinned ? '<span class="skill-pin-mark" aria-hidden="true">✋</span>' : ''}
+        </button>`;
+      })
+      .join('');
+    const missHtml = missing.map((s) => `<span class="skill-chip missing">! ${esc(s)}</span>`).join('');
+    return `<div class="skill-toggle-wrap">
+      ${k.skills.length ? `<span class="skill-toggle-hint">${esc(t('skill_toggle_hint'))}</span>` : ''}
+      <div class="skill-chips">${buttons}${missHtml}</div>
+    </div>`;
+  }
+  return `<div class="skill-chips">${k.skills.map((s) => `<span class="skill-chip">${renderSkillMiniIcon(s)}${esc(s)}</span>`).join('')}${missing
+    .map((s) => `<span class="skill-chip missing">! ${esc(s)}</span>`)
     .join('')}</div>`;
+}
+
+function kitReasonText(p: Project, k: Kit): string {
+  const s = p.kits[k.id];
+  if (!s) return '';
+  const mine = s.user !== null;
+  const solo = k.kind === 'skill';
+  if (s.empty) return t('kit_empty_hint');
+  if (solo) return t('reason_default');
+  return `${reasonText(s)}${mine ? ` ${t('if_auto', {state: t(s.auto ? 'state_on' : 'state_off')})}` : ''}`;
 }
 
 function kitRow(p: Project, k: Kit): string {
@@ -443,32 +574,42 @@ function kitRow(p: Project, k: Kit): string {
   const empty = Boolean(s.empty);
   const missing = k.missingSkills ?? [];
   const totalInKit = k.skills.length + missing.length;
+  const activeInKit = s.skills.length;
+  const childPinned = !solo ? Object.values(s.skillStates ?? {}).filter((st) => st.user !== null).length : 0;
+  const partial = !solo && (childPinned > 0 || (activeInKit > 0 && activeInKit < k.skills.length));
   const expanded = expandedKits.has(k.id);
+  const countLabel = partial ? `${activeInKit}/${k.skills.length}` : String(k.skills.length);
   const skillPill = !solo && totalInKit
-    ? `<button type="button" class="skill-pill" id="pill-${esc(k.id)}" data-act="toggle-skills" data-kit="${esc(k.id)}" aria-expanded="${expanded}" title="${esc([...k.skills, ...missing].join(', '))}">${esc(t('skill_count', {n: k.skills.length}))}${missing.length ? ` · ${esc(t('missing_skill_count', {n: missing.length}))}` : ''} <span aria-hidden="true">${expanded ? '▴' : '▾'}</span></button>`
+    ? `<button type="button" class="skill-pill${partial ? ' partial' : ''}" id="pill-${esc(k.id)}" data-act="toggle-skills" data-kit="${esc(k.id)}" aria-expanded="${expanded}">${esc(t('skill_count', {n: countLabel}))}${missing.length ? ` · ${esc(t('missing_skill_count', {n: missing.length}))}` : ''} <span aria-hidden="true">${expanded ? '▴' : '▾'}</span></button>`
     : '';
   const badge = empty
-    ? `<span class="badge warn">${esc(t('missing_skill_count', {n: missing.length || 1}))}</span>`
-    : mine
+    ? (missing.length
+        ? `<span class="badge warn">${esc(t('missing_skill_count', {n: missing.length}))}</span>`
+        : `<span class="badge">${esc(t('skill_count', {n: 0}))}</span>`)
+    : mine || childPinned > 0
       ? `<span class="badge mine">${esc(t('badge_manual'))}</span><button type="button" class="link" data-act="reset" data-kit="${esc(k.id)}">${esc(t(solo ? 'reset_default' : 'reset_auto'))}</button>`
       : `<span class="badge">${esc(t(solo ? 'badge_default' : 'badge_auto'))}</span>`;
-  const reason = empty
-    ? t('kit_empty_hint')
-    : solo
-      ? t('reason_default')
-      : `${reasonText(s)}${mine ? ` ${t('if_auto', {state: t(s.auto ? 'state_on' : 'state_off')})}` : ''}`;
   const id = `sw-${k.id}`;
   const desc = kitDesc(k);
-  return `<li class="kit ${s.on ? 'kit-on' : 'kit-off'}">
-    <span class="kit-icon" aria-hidden="true">${esc(k.icon)}</span>
-    <div class="kit-body">
-      <div class="kit-title"><label for="${esc(id)}"><strong>${esc(kitName(k))}</strong></label>${skillPill}${badge}</div>
-      ${desc ? `<div class="kit-desc">${esc(desc)}</div>` : ''}
-      <div class="kit-reason ${empty ? 'warn' : s.on ? 'on' : ''}" id="${esc(id)}-d"><span class="dot" aria-hidden="true"></span><span>${esc(reason)}</span></div>
-      ${expanded ? renderSkillChips(k) : ''}
+  const anyActive = activeInKit > 0;
+  const dotCls = empty ? 'warn' : anyActive ? 'on' : '';
+  return `<li class="card kit-card ${anyActive ? 'kit-on' : 'kit-off'}">
+    <div class="kit-card-top">
+      <div class="kit-card-head">
+        <span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo', k.logoDark)}</span>
+        <label for="${esc(id)}"><strong>${esc(kitName(k))}</strong></label>
+      </div>
+      <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(k.id)}"
+        ${s.on ? 'checked' : ''} ${busy || empty ? 'disabled' : ''}>
     </div>
-    <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(k.id)}"
-      ${s.on ? 'checked' : ''} ${busy || empty ? 'disabled' : ''} aria-describedby="${esc(id)}-d">
+    ${desc ? `<div class="kit-desc">${esc(desc)}</div>` : ''}
+    <div class="kit-card-foot">
+      <span class="status-dot ${dotCls}" aria-hidden="true"></span>
+      ${badge}
+      ${skillPill}
+      <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="kit" data-pop-id="${esc(k.id)}" aria-label="${esc(t('details'))}">i</button>
+    </div>
+    ${expanded ? renderSkillChips(k, p) : ''}
   </li>`;
 }
 
@@ -484,19 +625,19 @@ function renderKitGroups(p: Project): string {
   if (groupedKits.length && soloSkills.length) {
     return `<div class="kit-group">
         <h3 class="group-head">${esc(t('personal_kits'))} <span class="muted">(${groupedKits.length})</span></h3>
-        <ul class="card list">${groupedKits.map((k) => kitRow(p, k)).join('')}</ul>
+        <ul class="kit-grid">${groupedKits.map((k) => kitRow(p, k)).join('')}</ul>
       </div>
       <div class="kit-group">
         <h3 class="group-head">${esc(t('individual_skills'))} <span class="muted">(${soloSkills.length})</span></h3>
-        <ul class="card list">${soloSkills.map((k) => kitRow(p, k)).join('')}</ul>
+        <ul class="kit-grid">${soloSkills.map((k) => kitRow(p, k)).join('')}</ul>
       </div>`;
   }
-  return `<ul class="card list">${visible.map((k) => kitRow(p, k)).join('')}</ul>`;
+  return `<ul class="kit-grid">${visible.map((k) => kitRow(p, k)).join('')}</ul>`;
 }
 
 function renderProject(p: Project): string {
   const groupedKits = report!.kits.filter((k) => k.kind === 'kit');
-  const kitsOn = groupedKits.filter((k) => p.kits[k.id]?.on).length;
+  const kitsOn = groupedKits.filter((k) => (p.kits[k.id]?.skills.length ?? 0) > 0).length;
   const pinned = pinnedCount(p);
   const usage = p.missing || !p.totalSkillCount
     ? ''
@@ -513,8 +654,8 @@ function renderProject(p: Project): string {
     ? `<p class="muted small found">${esc(t('found_in_project'))} ${p.found.map((f) => `<code>${esc(f)}</code>`).join(' ')}</p>`
     : '';
   const rules = p.rules.length
-    ? `<section><h2>${esc(t('project_rules'))}</h2><ul class="card list">${p.rules
-        .map((r) => `<li class="row"><code>${esc(r.file)}</code><span class="muted small">${fmtSize(r.size)}</span>
+    ? `<section><h2>${esc(t('project_rules'))}</h2><ul class="rules-grid">${p.rules
+        .map((r) => `<li class="card rule-card"><code title="${esc(r.file)}">${esc(r.file)}</code><span class="muted small">${fmtSize(r.size)}</span>
           <button type="button" class="link" data-act="open" data-path="${esc(r.path)}">${esc(t('open_file'))}</button></li>`)
         .join('')}</ul></section>`
     : '';
@@ -539,13 +680,13 @@ function renderProject(p: Project): string {
   else if (p.ignored) {
     body = `<div class="alert info"><span>${esc(t('ignored_body'))}</span></div>`;
   } else {
-    const filterBox = report!.kits.length > 6
+    const filterBox = report!.kits.length > 6 || kitQuery.length > 0
       ? `<input type="search" id="kit-filter" class="filter-input" value="${esc(kitQuery)}" placeholder="${esc(t('filter_kits'))}" aria-label="${esc(t('filter_kits'))}">`
       : '';
     const kitsBtn = `<button type="button" class="btn subtle" data-act="open" data-path="${esc(report!.paths.kits)}">⚙ ${esc(t('open_kits_file'))}</button>`;
     body = `<section class="kits-sec">
         <div class="sec-bar">
-          <div class="sec-head"><h2>${esc(t('kits_for_project'))}</h2><p class="muted small sec-hint">ℹ ${esc(t('switch_hint'))}</p></div>
+          <div class="sec-head"><h2>${esc(t('kits_for_project'))}</h2><p class="muted small sec-hint">${esc(t('switch_hint'))}</p></div>
           <div class="sec-tools">${filterBox}${kitsBtn}</div>
         </div>
         <div id="kits-body">${renderKitGroups(p)}</div>
@@ -553,7 +694,7 @@ function renderProject(p: Project): string {
   }
 
   return `<header class="head">
-      <div class="title-row"><span class="big-icon" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'big-logo')}</span>
+      <div class="title-row"><span class="big-icon" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'big-logo', p.logoDark)}</span>
       <div><h1>${esc(p.name)}</h1>
       <p class="muted small">${esc(usage)}<span class="path">${esc(p.path)}</span></p></div></div>
       <div class="head-actions">${headerActions.join('')}</div>
@@ -561,33 +702,82 @@ function renderProject(p: Project): string {
     ${warn}${found}${body}${rules}${pluginsBlock(p)}`;
 }
 
+function renderOutsideCard(k: Kit): string {
+  const s = report!.outside[k.id];
+  const solo = k.kind === 'skill';
+  const missing = k.missingSkills ?? [];
+  const expanded = expandedKits.has(k.id);
+  const pill = !solo && (k.skills.length || missing.length)
+    ? `<button type="button" class="skill-pill" id="pill-${esc(k.id)}" data-act="toggle-skills" data-kit="${esc(k.id)}" aria-expanded="${expanded}">${esc(t('skill_count', {n: k.skills.length}))}${missing.length ? ` · ${esc(t('missing_skill_count', {n: missing.length}))}` : ''} <span aria-hidden="true">${expanded ? '▴' : '▾'}</span></button>`
+    : '';
+  const desc = kitDesc(k);
+  const dotCls = !s?.on && missing.length ? 'warn' : s?.on ? 'on' : '';
+  return `<li class="card kit-card ${s?.on ? 'kit-on' : 'kit-off'}">
+    <div class="kit-card-top">
+      <div class="kit-card-head">
+        <span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo', k.logoDark)}</span>
+        <strong>${esc(kitName(k))}</strong>
+      </div>
+      <span class="state ${s?.on ? 'on' : ''}">${esc(t(s?.on ? 'st_on' : 'st_off'))}</span>
+    </div>
+    ${desc ? `<div class="kit-desc">${esc(desc)}</div>` : ''}
+    <div class="kit-card-foot">
+      <span class="status-dot ${dotCls}" aria-hidden="true"></span>
+      ${pill}
+      <button type="button" class="info-btn" data-act="toggle-pop" data-pop-kind="outside" data-pop-id="${esc(k.id)}" aria-label="${esc(t('details'))}">i</button>
+    </div>
+    ${expanded ? renderSkillChips(k) : ''}
+  </li>`;
+}
+
 function renderOutside(): string {
-  const rows = report!.kits
-    .map((k) => {
-      const s = report!.outside[k.id];
-      const solo = k.kind === 'skill';
-      const expanded = expandedKits.has(k.id);
-      const pill = !solo && (k.skills.length || k.missingSkills?.length)
-        ? `<button type="button" class="skill-pill" id="pill-${esc(k.id)}" data-act="toggle-skills" data-kit="${esc(k.id)}" aria-expanded="${expanded}">${esc(t('skill_count', {n: k.skills.length}))} <span aria-hidden="true">${expanded ? '▴' : '▾'}</span></button>`
-        : '';
-      return `<li class="kit ${s?.on ? 'kit-on' : 'kit-off'}"><span class="kit-icon" aria-hidden="true">${esc(k.icon)}</span>
-        <div class="kit-body">
-          <div class="kit-title"><strong>${esc(kitName(k))}</strong>${pill}</div>
-          <div class="muted small">${esc(t(`why_${s?.why ?? 'missing'}`))}</div>
-          ${expanded ? renderSkillChips(k) : ''}
-        </div>
-        <span class="state ${s?.on ? 'on' : ''}">${esc(t(s?.on ? 'st_on' : 'st_off'))}</span></li>`;
-    })
-    .join('');
+  const groupedKits = report!.kits.filter((k) => k.kind === 'kit');
+  const soloSkills = report!.kits.filter((k) => k.kind === 'skill');
+  let body = '';
+  if (groupedKits.length && soloSkills.length) {
+    body = `<section class="kits-sec"><h2>${esc(t('loaded_now'))}</h2>
+      <div class="kit-group"><h3 class="group-head">${esc(t('personal_kits'))} <span class="muted">(${groupedKits.length})</span></h3>
+        <ul class="kit-grid">${groupedKits.map(renderOutsideCard).join('')}</ul></div>
+      <div class="kit-group"><h3 class="group-head">${esc(t('individual_skills'))} <span class="muted">(${soloSkills.length})</span></h3>
+        <ul class="kit-grid">${soloSkills.map(renderOutsideCard).join('')}</ul></div></section>`;
+  } else if (report!.kits.length) {
+    body = `<section><h2>${esc(t('loaded_now'))}</h2><ul class="kit-grid">${report!.kits.map(renderOutsideCard).join('')}</ul></section>`;
+  }
   return `<header class="head"><div class="title-row"><span class="big-icon" aria-hidden="true">💬</span>
       <div><h1>${esc(t('outside'))}</h1><p class="muted">${esc(t('outside_sub'))}</p></div></div></header>
     <div class="alert info"><span>${esc(t('outside_info'))}</span></div>
-    ${rows ? `<section><h2>${esc(t('loaded_now'))}</h2><ul class="card list">${rows}</ul></section>` : ''}
+    ${body}
     ${pluginsBlock(null)}`;
 }
 
 function renderModal() {
   const root = $('#modal-root');
+  if (updateModalOpen) {
+    const {ver, statusClass, statusLine, commits, applyBtn, ghBtn, checkBtn} = updateStatusParts();
+    root.hidden = false;
+    root.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-heading">
+      <div class="modal-head">
+        <div class="modal-title">
+          <strong id="modal-heading">${esc(t('update_title', {version: ver}))}</strong>
+          <span class="muted small">${esc(t('updates'))}</span>
+        </div>
+        <div class="modal-actions">
+          ${ghBtn}
+          <button type="button" class="btn subtle" id="btn-close-modal" data-act="close-modal" aria-label="${esc(t('close'))}">✕</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <p class="${statusClass}" style="margin:0">${esc(statusLine)}</p>
+        ${commits}
+      </div>
+      <div class="modal-foot">
+        ${checkBtn}
+        ${applyBtn}
+        <button type="button" class="btn subtle" data-act="close-modal">${esc(t('close'))}</button>
+      </div>
+    </div>`;
+    return;
+  }
   if (!modalFile) {
     root.hidden = true;
     root.innerHTML = '';
@@ -626,14 +816,24 @@ function renderModal() {
   </div>`;
 }
 
-function render({resetScroll = false} = {}) {
+function render({resetScroll = false, focusId = ''} = {}) {
   if (!report) return;
+  closePopover();
   const main = $('#main');
   const prevScroll = main.scrollTop;
   const active = document.activeElement as HTMLElement | null;
-  const activeId = active?.id || '';
+  const activeId = focusId || active?.id || '';
   const selStart = active instanceof HTMLInputElement ? active.selectionStart : null;
   const selEnd = active instanceof HTMLInputElement ? active.selectionEnd : null;
+
+  if (view.kind === 'project') {
+    const projectPath = view.path;
+    if (!report.projects.some((x) => x.path === projectPath)) {
+      view = {kind: 'overview'};
+      kitQuery = '';
+      confirmRestore = false;
+    }
+  }
 
   renderNav();
   let html: string;
@@ -649,7 +849,7 @@ function render({resetScroll = false} = {}) {
   main.innerHTML = html;
   main.scrollTop = resetScroll ? 0 : prevScroll;
 
-  if (!resetScroll && activeId && !modalFile) {
+  if (!resetScroll && activeId && !modalFile && !updateModalOpen) {
     const restored = document.getElementById(activeId);
     if (restored) {
       restored.focus({preventScroll: true});
@@ -697,12 +897,29 @@ async function callRaw<T>(name: string, args: Record<string, unknown>): Promise<
 const call = (name: string, args: Record<string, unknown>) => callRaw<Report>(name, args);
 
 async function setKit(path: string, itemId: string, value: 'on' | 'off' | 'auto', silent = false) {
-  if (busy) return;
+  if (busy || updateBusy) return;
+  closePopover();
+  const returnFocusId = (document.activeElement as HTMLElement | null)?.id || '';
   const isPlugin = itemId.startsWith('plugin:');
+  const isGroupedSkill = itemId.startsWith('skill:') && !kitById(itemId);
   const proj = report?.projects.find((x) => x.path === path);
-  const prevUser = isPlugin
-    ? proj?.plugins?.[itemId.slice('plugin:'.length)]?.user
-    : proj?.kits[itemId]?.user;
+  let prevUser: boolean | null | undefined;
+  let clearedChildren = false;
+  if (isPlugin) {
+    prevUser = proj?.plugins?.[itemId.slice('plugin:'.length)]?.user;
+  } else if (isGroupedSkill) {
+    const sid = itemId.slice('skill:'.length);
+    for (const ks of Object.values(proj?.kits ?? {})) {
+      if (ks.skillStates && sid in ks.skillStates) {
+        prevUser = ks.skillStates[sid].user;
+        break;
+      }
+    }
+  } else {
+    prevUser = proj?.kits[itemId]?.user;
+    const states = proj?.kits[itemId]?.skillStates;
+    clearedChildren = Boolean(states && Object.values(states).some((st) => st.user !== null));
+  }
   const prevValue: 'on' | 'off' | 'auto' = prevUser == null ? 'auto' : prevUser ? 'on' : 'off';
   const kitObj = isPlugin ? undefined : kitById(itemId);
   const pluginObj = isPlugin ? pluginById(itemId.slice('plugin:'.length)) : undefined;
@@ -714,7 +931,7 @@ async function setKit(path: string, itemId: string, value: 'on' | 'off' | 'auto'
     if (next) { report = next; ok = true; }
   } finally {
     busy = false;
-    render();
+    render({focusId: returnFocusId});
   }
   if (silent || !ok) return;
   const name = itemDisplayName(itemId);
@@ -722,11 +939,12 @@ async function setKit(path: string, itemId: string, value: 'on' | 'off' | 'auto'
   const key = value === 'auto'
     ? (usesDefault ? 'toast_default' : 'toast_auto')
     : value === 'on' ? 'toast_on' : 'toast_off';
-  toast(t(key, {kit: name}), () => void setKit(path, itemId, prevValue, true));
+  const undoFn = !clearedChildren && prevValue !== value ? () => void setKit(path, itemId, prevValue, true) : null;
+  toast(t(key, {kit: name}), undoFn);
 }
 
 async function resetPins(path: string) {
-  if (busy) return;
+  if (busy || updateBusy) return;
   busy = true;
   render();
   try {
@@ -742,7 +960,7 @@ async function resetPins(path: string) {
 }
 
 async function setIgnored(path: string, ignored: boolean) {
-  if (busy) return;
+  if (busy || updateBusy) return;
   busy = true;
   render();
   try {
@@ -758,7 +976,7 @@ async function setIgnored(path: string, ignored: boolean) {
 }
 
 async function rescan(path?: string) {
-  if (busy) return;
+  if (busy || updateBusy) return;
   busy = true;
   render();
   try {
@@ -775,7 +993,7 @@ async function rescan(path?: string) {
 }
 
 async function restoreDefaults() {
-  if (busy) return;
+  if (busy || updateBusy) return;
   busy = true;
   confirmRestore = false;
   render();
@@ -790,6 +1008,56 @@ async function restoreDefaults() {
     busy = false;
     render();
   }
+}
+
+async function reloadData() {
+  if (busy || updateBusy) return;
+  busy = true;
+  confirmRestore = false;
+  render();
+  try {
+    const next = await call('app_get_report', {});
+    if (next) {
+      report = next;
+      if (next.locale !== undefined) userLocale = next.locale ?? null;
+      applyEffectiveLocale();
+      toast(t('toast_reloaded'));
+    }
+  } finally {
+    busy = false;
+    render();
+    if (modalFile || updateModalOpen) renderModal();
+  }
+}
+
+async function switchLocale(val: string) {
+  const prev = userLocale;
+  const next = val === 'auto' ? null : val;
+  userLocale = next;
+  applyEffectiveLocale();
+  render();
+  if (modalFile || updateModalOpen) renderModal();
+  const res = await callRaw<{locale?: string | null}>('app_set_locale', {locale: next ?? 'auto'});
+  if (res) {
+    if (report && userLocale === next) report.locale = res.locale ?? null;
+  } else if (userLocale === next) {
+    userLocale = prev;
+    applyEffectiveLocale();
+    render();
+    if (modalFile || updateModalOpen) renderModal();
+  }
+}
+
+async function openExternalUrl(url: string) {
+  if (!/^https:\/\//i.test(url)) return;
+  if (canOpenLinks) {
+    try {
+      const res = await app.openLink({url});
+      if (!res?.isError) return;
+    } catch { /* fall through to copy */ }
+  }
+  const ok = await copyText(url);
+  toast(ok ? t('url_copied') : url);
 }
 
 async function loadInitial() {
@@ -821,7 +1089,7 @@ async function copyText(text: string): Promise<boolean> {
 
 function fileUri(p: string): string {
   const norm = p.replace(/\\/g, '/');
-  return 'file://' + (norm.startsWith('/') ? '' : '/') + encodeURI(norm);
+  return 'file://' + (norm.startsWith('/') ? '' : '/') + encodeURI(norm).replace(/#/g, '%23').replace(/\?/g, '%3F');
 }
 
 async function openInIdeTab(path: string) {
@@ -838,28 +1106,35 @@ async function openInIdeTab(path: string) {
 }
 
 async function openFile(path: string) {
-  if (busy) return;
-  const data = await callRaw<{file?: OpenedFile}>('app_read_file', {path});
-  if (!data?.file) return;
-  modalFile = data.file;
-  modalError = '';
-  renderModal();
-  const focusTarget = document.getElementById(modalFile.editable ? 'file-editor' : 'btn-close-modal');
-  focusTarget?.focus({preventScroll: true});
+  if (busy || updateBusy) return;
+  busy = true;
+  try {
+    const data = await callRaw<{file?: OpenedFile}>('app_read_file', {path});
+    if (!data?.file) return;
+    closePopover();
+    updateModalOpen = false;
+    modalFile = data.file;
+    modalError = '';
+    renderModal();
+    const focusTarget = document.getElementById(modalFile.editable ? 'file-editor' : 'btn-close-modal');
+    focusTarget?.focus({preventScroll: true});
+  } finally {
+    busy = false;
+  }
 }
 
 async function saveKitsFromModal() {
-  if (busy || !modalFile?.editable) return;
+  if (busy || updateBusy || !modalFile?.editable) return;
   const editor = document.getElementById('file-editor') as HTMLTextAreaElement | null;
   if (!editor) return;
   const content = editor.value;
+  modalFile = {...modalFile, content};
   try {
     const parsed = JSON.parse(content.replace(/^\uFEFF/, ''));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Top-level JSON must be an object.');
     }
   } catch (e) {
-    modalFile = {...modalFile, content};
     modalError = (e as Error).message;
     renderModal();
     document.getElementById('file-editor')?.focus({preventScroll: true});
@@ -888,12 +1163,14 @@ async function checkUpdates() {
   if (updateBusy || busy) return;
   updateBusy = 'check';
   render();
+  if (updateModalOpen) renderModal();
   try {
     const res = await callRaw<{update?: UpdateInfo}>('app_check_update', {});
     if (res?.update) updateInfo = res.update;
   } finally {
     updateBusy = null;
     render();
+    if (updateModalOpen) renderModal();
   }
 }
 
@@ -901,6 +1178,7 @@ async function runApplyUpdate() {
   if (updateBusy || busy) return;
   updateBusy = 'apply';
   render();
+  if (updateModalOpen) renderModal();
   try {
     const res = await callRaw<{update?: UpdateInfo}>('app_apply_update', {});
     if (res?.update) {
@@ -912,13 +1190,25 @@ async function runApplyUpdate() {
   } finally {
     updateBusy = null;
     render();
+    if (updateModalOpen) renderModal();
   }
 }
 
-function closeModal() {
-  if (!modalFile) return;
+function openUpdateModal() {
+  closePopover();
   modalFile = null;
   modalError = '';
+  updateModalOpen = true;
+  if (!updateInfo && !updateBusy) void checkUpdates();
+  else renderModal();
+  document.getElementById('btn-close-modal')?.focus({preventScroll: true});
+}
+
+function closeModal() {
+  if (!modalFile && !updateModalOpen) return;
+  modalFile = null;
+  modalError = '';
+  updateModalOpen = false;
   renderModal();
 }
 
@@ -934,26 +1224,265 @@ function navigateTo(next: View) {
   $('#main').focus({preventScroll: true});
 }
 
+// ---------- hover / focus info popover ----------
+
+let popShowTimer = 0;
+let popHideTimer = 0;
+let popKey = '';
+let popPinned = false;
+
+function buildPopoverHtml(kind: string, id: string): string {
+  if (!report) return '';
+  if (kind === 'kit' && view.kind === 'project') {
+    const projectPath = view.path;
+    const p = report.projects.find((x) => x.path === projectPath);
+    const k = kitById(id);
+    const s = p?.kits[id];
+    if (!p || !k || !s) return '';
+    const desc = kitDesc(k);
+    const reason = kitReasonText(p, k);
+    const anyActive = s.skills.length > 0;
+    const dotCls = s.empty ? 'warn' : anyActive ? 'on' : '';
+    const showChips = k.kind === 'kit' && !expandedKits.has(id);
+    const missing = k.missingSkills ?? [];
+    const chips = showChips && (k.skills.length || missing.length)
+      ? `<div class="skill-chips">${k.skills.map((sn) => {
+          const st = s.skillStates?.[sn] ?? {on: s.on, user: null};
+          return `<span class="pop-chip ${st.on ? 'is-on' : 'is-off'}"><span class="dot" aria-hidden="true"></span><span>${esc(sn)}</span>${st.user !== null ? '<span class="skill-pin-mark" aria-hidden="true">✋</span>' : ''}</span>`;
+        }).join('')}${missing.map((sn) => `<span class="skill-chip missing">! ${esc(sn)}</span>`).join('')}</div>`
+      : '';
+    const skillLabel = s.skills.length !== k.skills.length && k.skills.length > 0
+      ? `${s.skills.length}/${k.skills.length}`
+      : String(k.skills.length);
+    return `<div class="pop-head"><span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo', k.logoDark)}</span><strong>${esc(kitName(k))}</strong>
+        <span class="state ${anyActive ? 'on' : ''}">${esc(t(anyActive ? 'st_on' : 'st_off'))}</span></div>
+      ${desc ? `<p class="pop-desc">${esc(desc)}</p>` : ''}
+      <div class="pop-reason"><span class="status-dot ${dotCls}" aria-hidden="true"></span><span>${esc(reason)}</span></div>
+      ${chips ? `<div class="pop-sec"><span class="pop-sec-label">${esc(t('skill_count', {n: skillLabel}))}</span>${chips}</div>` : ''}`;
+  }
+  if (kind === 'skill-chip' && view.kind === 'project') {
+    const sep = id.indexOf(':');
+    if (sep < 0) return '';
+    const kitId = id.slice(0, sep);
+    const skillName = id.slice(sep + 1);
+    const projectPath = view.path;
+    const p = report.projects.find((x) => x.path === projectPath);
+    const ks = p?.kits[kitId];
+    const kitOn = Boolean(ks?.on);
+    const st = ks?.skillStates?.[skillName] ?? {on: kitOn, user: null};
+    const desc = report.skillDescriptions?.[skillName] ?? '';
+    const statusKey = st.user !== null
+      ? (st.on ? 'skill_pin_on' : 'skill_pin_off')
+      : (st.on ? 'skill_on_kit' : 'skill_off_kit');
+    const skillIco = renderSkillMiniIcon(skillName);
+    return `<div class="pop-head">${skillIco}<code>${esc(skillName)}</code>
+        <span class="state ${st.on ? 'on' : ''}">${esc(t(st.on ? 'st_on' : 'st_off'))}</span></div>
+      ${desc ? `<p class="pop-desc">${esc(desc)}</p>` : ''}
+      <div class="pop-reason"><span class="status-dot ${st.on ? 'on' : ''}" aria-hidden="true"></span><span>${esc(t(statusKey))}</span></div>`;
+  }
+  if (kind === 'plugin' && view.kind === 'project') {
+    const projectPath = view.path;
+    const p = report.projects.find((x) => x.path === projectPath);
+    const pl = pluginById(id);
+    if (!p || !pl) return '';
+    const ps = p.plugins?.[pl.id] ?? {
+      on: pl.enabled, auto: pl.enabled, user: null, locked: Boolean(pl.locked),
+      globallyEnabled: pl.enabled, hasRule: Boolean(pl.hasRule), signals: [], looksFor: [],
+    };
+    return `<div class="pop-head"><span class="kit-icon" aria-hidden="true">${renderIcon(pl.logo, pl.icon || '🔌', 'kit-logo', pl.logoDark)}</span><strong>${esc(pl.name)}</strong>
+        <span class="state ${ps.on ? 'on' : ''}">${esc(t(ps.on ? 'st_on' : 'st_off'))}</span></div>
+      ${pl.description ? `<p class="pop-desc">${esc(pl.description)}</p>` : ''}
+      <div class="pop-reason"><span class="status-dot ${ps.on ? 'on' : ''}" aria-hidden="true"></span><span>${esc(pluginReasonText(ps))}</span></div>`;
+  }
+  if (kind === 'plugin-global') {
+    const pl = pluginById(id);
+    if (!pl) return '';
+    return `<div class="pop-head"><span class="kit-icon" aria-hidden="true">${renderIcon(pl.logo, pl.icon || '🔌', 'kit-logo', pl.logoDark)}</span><strong>${esc(pl.name)}</strong>
+        <span class="state ${pl.enabled ? 'on' : ''}">${esc(t(pl.enabled ? 'st_on' : 'st_off'))}</span></div>
+      ${pl.description ? `<p class="pop-desc">${esc(pl.description)}</p>` : ''}`;
+  }
+  if (kind === 'builtin') {
+    return `<div class="pop-head"><span class="kit-icon" aria-hidden="true">✨</span><strong>${esc(t('builtin_tools'))}</strong>
+        <span class="state on">${esc(t('st_on'))}</span></div>
+      <p class="pop-desc">${esc(t('builtin_tools_desc'))}</p>
+      <div class="pop-reason"><span class="status-dot on" aria-hidden="true"></span><span>${esc(t('reason_always'))}</span></div>`;
+  }
+  if (kind === 'outside') {
+    const k = kitById(id);
+    const s = report.outside[id];
+    if (!k || !s) return '';
+    const desc = kitDesc(k);
+    const chips = k.kind === 'kit' && !expandedKits.has(id) ? renderSkillChips(k) : '';
+    return `<div class="pop-head"><span class="kit-icon" aria-hidden="true">${renderIcon(k.logo, k.icon, 'kit-logo', k.logoDark)}</span><strong>${esc(kitName(k))}</strong>
+        <span class="state ${s.on ? 'on' : ''}">${esc(t(s.on ? 'st_on' : 'st_off'))}</span></div>
+      ${desc ? `<p class="pop-desc">${esc(desc)}</p>` : ''}
+      <div class="pop-reason"><span class="status-dot ${s.on ? 'on' : ''}" aria-hidden="true"></span><span>${esc(t(`why_${s.why}`))}</span></div>
+      ${chips ? `<div class="pop-sec"><span class="pop-sec-label">${esc(t('skill_count', {n: k.skills.length}))}</span>${chips}</div>` : ''}`;
+  }
+  if (kind === 'project') {
+    const p = report.projects.find((x) => x.path === id);
+    if (!p) return '';
+    const on = onKits(p);
+    const usage = p.missing || !p.totalSkillCount
+      ? ''
+      : t('using_skills', {on: p.ignored ? p.totalSkillCount : p.activeSkillCount, total: p.totalSkillCount});
+    const foundHtml = p.found.length
+      ? `<div class="pop-sec"><span class="pop-sec-label">${esc(t('found_in_project'))}</span>
+          <div class="skill-chips">${p.found.map((f) => `<span class="skill-chip">${esc(f)}</span>`).join('')}</div></div>`
+      : '';
+    const kitsHtml = on.length && !p.missing && !p.ignored
+      ? `<div class="pop-sec"><div class="chips">${on.map((k) => `<span class="chip"><span>${renderIcon(k.logo, k.icon, 'chip-logo', k.logoDark)}</span><span>${esc(kitName(k))}</span></span>`).join('')}</div></div>`
+      : '';
+    return `<div class="pop-head"><span class="kit-icon" aria-hidden="true">${renderIcon(p.logo, projectIcon(p), 'kit-logo', p.logoDark)}</span><strong>${esc(p.name)}</strong>
+        ${usage ? `<span class="state on">${esc(usage)}</span>` : ''}</div>
+      <div class="pop-path">${esc(p.path)}</div>
+      ${kitsHtml}${foundHtml}`;
+  }
+  return '';
+}
+
+function positionPopover(anchor: HTMLElement) {
+  const pop = $('#popover');
+  const rect = anchor.getBoundingClientRect();
+  const margin = 12;
+  const gap = 8;
+  pop.style.left = `${margin}px`;
+  pop.style.top = `${margin}px`;
+  const popRect = pop.getBoundingClientRect();
+  let left = rect.left;
+  if (left + popRect.width > window.innerWidth - margin) {
+    left = Math.max(margin, rect.right - popRect.width);
+  }
+  if (left + popRect.width > window.innerWidth - margin) {
+    left = Math.max(margin, window.innerWidth - popRect.width - margin);
+  }
+  let top = rect.bottom + gap;
+  if (top + popRect.height > window.innerHeight - margin && rect.top - popRect.height - gap >= margin) {
+    top = rect.top - popRect.height - gap;
+  } else if (top + popRect.height > window.innerHeight - margin) {
+    top = Math.max(margin, window.innerHeight - popRect.height - margin);
+  }
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+function showPopover(anchor: HTMLElement, kind: string, id: string, pinned = false) {
+  if (modalFile || updateModalOpen) return;
+  const html = buildPopoverHtml(kind, id);
+  if (!html) return;
+  window.clearTimeout(popHideTimer);
+  const pop = $('#popover');
+  pop.innerHTML = html;
+  pop.hidden = false;
+  popKey = `${kind}:${id}`;
+  popPinned = pinned;
+  positionPopover(anchor);
+}
+
+function closePopover() {
+  window.clearTimeout(popShowTimer);
+  window.clearTimeout(popHideTimer);
+  const pop = document.getElementById('popover');
+  if (pop) pop.hidden = true;
+  popKey = '';
+  popPinned = false;
+}
+
+function scheduleHidePopover() {
+  if (popPinned) return;
+  window.clearTimeout(popShowTimer);
+  window.clearTimeout(popHideTimer);
+  popHideTimer = window.setTimeout(closePopover, 150);
+}
+
+// Only explicit info triggers (.info-btn and expanded .skill-toggle chips) open hover popovers —
+// never sweeping across full cards or switches, so popovers never overlap or duplicate card content.
+$('#main').addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch' || modalFile || updateModalOpen || popPinned) return;
+  const trigger = (e.target as HTMLElement).closest<HTMLElement>('.info-btn[data-pop-kind], .skill-toggle[data-pop-kind]');
+  if (!trigger) return;
+  const kind = trigger.dataset.popKind!;
+  const id = trigger.dataset.popId!;
+  const key = `${kind}:${id}`;
+  window.clearTimeout(popHideTimer);
+  if (popKey === key && !$('#popover').hidden) return;
+  window.clearTimeout(popShowTimer);
+  const delay = trigger.classList.contains('info-btn') ? 90 : 220;
+  popShowTimer = window.setTimeout(() => showPopover(trigger, kind, id, false), delay);
+});
+
+$('#main').addEventListener('pointerout', (e) => {
+  if (popPinned) return;
+  const trigger = (e.target as HTMLElement).closest<HTMLElement>('.info-btn[data-pop-kind], .skill-toggle[data-pop-kind]');
+  if (!trigger) return;
+  const related = e.relatedTarget as Node | null;
+  if (related && (trigger.contains(related) || $('#popover').contains(related))) return;
+  scheduleHidePopover();
+});
+
+$('#main').addEventListener('focusin', (e) => {
+  if (popPinned) return;
+  const trigger = (e.target as HTMLElement).closest<HTMLElement>('.info-btn[data-pop-kind], .skill-toggle[data-pop-kind]');
+  if (!trigger || !trigger.matches(':focus-visible')) return;
+  showPopover(trigger, trigger.dataset.popKind!, trigger.dataset.popId!, false);
+});
+
+$('#main').addEventListener('focusout', (e) => {
+  if (popPinned) return;
+  const trigger = (e.target as HTMLElement).closest<HTMLElement>('.info-btn[data-pop-kind], .skill-toggle[data-pop-kind]');
+  if (!trigger) return;
+  scheduleHidePopover();
+});
+
+$('#popover').addEventListener('pointerenter', () => window.clearTimeout(popHideTimer));
+$('#popover').addEventListener('pointerleave', () => scheduleHidePopover());
+$('#main').addEventListener('scroll', () => closePopover(), {passive: true});
+window.addEventListener('resize', () => closePopover());
+
 document.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
   if (target.id === 'modal-root') return closeModal();
   const el = target.closest<HTMLElement>('[data-go],[data-act]');
-  if (!el) return;
+  if (!el) {
+    if (!target.closest('#popover')) closePopover();
+    return;
+  }
+  const act = el.dataset.act;
+  if (act === 'toggle-pop' && el.dataset.popKind && el.dataset.popId) {
+    const kind = el.dataset.popKind;
+    const id = el.dataset.popId;
+    const key = `${kind}:${id}`;
+    if (popPinned && popKey === key && !$('#popover').hidden) closePopover();
+    else showPopover(el, kind, id, true);
+    return;
+  }
   const go = el.dataset.go;
   if (go === 'overview') return navigateTo({kind: 'overview'});
   if (go === 'outside') return navigateTo({kind: 'outside'});
   if (go === 'project' && el.dataset.path) return navigateTo({kind: 'project', path: el.dataset.path});
 
-  const act = el.dataset.act;
   const current = view.kind === 'project' ? view.path : undefined;
   if (act === 'reset' && current && el.dataset.kit) void setKit(current, el.dataset.kit, 'auto');
+  else if (act === 'toggle-skill' && current && el.dataset.kit && el.dataset.skill) {
+    const proj = report?.projects.find((x) => x.path === current);
+    const ks = proj?.kits[el.dataset.kit];
+    const skillName = el.dataset.skill;
+    const curOn = ks?.skillStates?.[skillName]?.on ?? Boolean(ks?.on);
+    const nextOn = !curOn;
+    const anyKitOn = (report?.kits ?? []).some((k) => k.kind === 'kit' && k.skills.includes(skillName) && proj?.kits[k.id]?.on);
+    const nextVal: 'on' | 'off' | 'auto' = nextOn === anyKitOn ? 'auto' : nextOn ? 'on' : 'off';
+    void setKit(current, `skill:${skillName}`, nextVal);
+  }
   else if (act === 'reset-pins' && current) void resetPins(current);
   else if (act === 'pause' && current) void setIgnored(current, true);
   else if (act === 'resume' && current) void setIgnored(current, false);
   else if (act === 'rescan' && current) void rescan(current);
   else if (act === 'rescan-all') void rescan();
+  else if (act === 'reload') void reloadData();
+  else if (act === 'open-update') openUpdateModal();
   else if (act === 'check-update') void checkUpdates();
   else if (act === 'apply-update') void runApplyUpdate();
+  else if (act === 'open-github' && el.dataset.url) void openExternalUrl(el.dataset.url);
   else if (act === 'open' && el.dataset.path) void openFile(el.dataset.path);
   else if (act === 'open-ide' && el.dataset.path) void openInIdeTab(el.dataset.path);
   else if (act === 'copy-path' && el.dataset.path) {
@@ -966,6 +1495,7 @@ document.addEventListener('click', (e) => {
   else if (act === 'cancel-restore') { confirmRestore = false; render(); }
   else if (act === 'confirm-restore') void restoreDefaults();
   else if (act === 'toggle-skills' && el.dataset.kit) {
+    closePopover();
     if (expandedKits.has(el.dataset.kit)) expandedKits.delete(el.dataset.kit);
     else expandedKits.add(el.dataset.kit);
     render();
@@ -973,9 +1503,20 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && modalFile) {
+  if (e.key === 'Escape') {
+    if (modalFile || updateModalOpen) {
+      e.preventDefault();
+      closeModal();
+    } else if (!$('#popover').hidden) {
+      e.preventDefault();
+      closePopover();
+    }
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target instanceof HTMLElement && e.target.matches('.pcard[data-go="project"]')) {
     e.preventDefault();
-    closeModal();
+    const p = e.target.dataset.path;
+    if (p) navigateTo({kind: 'project', path: p});
   }
 });
 
@@ -986,6 +1527,10 @@ document.addEventListener('change', (e) => {
     navigateTo(v.startsWith('p:') ? {kind: 'project', path: v.slice(2)} : {kind: v as 'overview' | 'outside'});
     return;
   }
+  if (el.matches('.lang-select')) {
+    void switchLocale(el.value);
+    return;
+  }
   if (el.matches('.switch[data-kit]') && view.kind === 'project') {
     void setKit(view.path, el.dataset.kit!, el.checked ? 'on' : 'off');
   }
@@ -993,12 +1538,18 @@ document.addEventListener('change', (e) => {
 
 // Partial DOM update on search input so Vietnamese/CJK IME composition is never interrupted.
 document.addEventListener('input', (e) => {
-  const el = e.target as HTMLInputElement;
+  const el = e.target as HTMLInputElement | HTMLTextAreaElement;
+  if (el.matches('#file-editor') && modalFile?.editable) {
+    modalFile.content = el.value;
+    return;
+  }
   if (el.matches('#project-filter') && report) {
+    closePopover();
     projectQuery = el.value;
     const grid = document.getElementById('overview-grid');
     if (grid) grid.innerHTML = renderProjectCards();
   } else if (el.matches('#kit-filter') && report && view.kind === 'project') {
+    closePopover();
     kitQuery = el.value;
     const projectPath = view.path;
     const p = report.projects.find((x) => x.path === projectPath);
@@ -1026,16 +1577,32 @@ $('#toast-undo').addEventListener('click', () => {
   fn?.();
 });
 
-// Swap broken Plugin/Project logos back to their emoji fallback without inline handlers.
+// Swap broken Plugin/Project/Skill logos back to their emoji fallback without inline handlers.
 document.addEventListener(
   'error',
   (e) => {
     const img = e.target;
-    if (!(img instanceof HTMLImageElement) || !img.dataset.fallback) return;
+    if (!(img instanceof HTMLImageElement) || !('fallback' in img.dataset)) return;
+    const pair = img.closest('.logo-pair');
+    if (pair) {
+      const sibling = Array.from(pair.querySelectorAll('img')).find((other) => other !== img);
+      if (sibling) {
+        sibling.classList.remove('logo-light', 'logo-dark');
+        sibling.classList.add('logo-single');
+        pair.replaceWith(sibling);
+        return;
+      }
+    }
+    const fallback = img.dataset.fallback ?? '';
+    if (!fallback) {
+      (pair || img).remove();
+      return;
+    }
     const span = document.createElement('span');
     span.setAttribute('aria-hidden', 'true');
-    span.textContent = img.dataset.fallback;
-    img.replaceWith(span);
+    if (img.classList.contains('always-logo')) span.className = 'always-emoji';
+    span.textContent = fallback;
+    (pair || img).replaceWith(span);
   },
   true,
 );
@@ -1047,9 +1614,12 @@ function applyContext(ctx: McpUiHostContext | undefined) {
   if (ctx.theme) applyDocumentTheme(ctx.theme);
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
   if (ctx.locale) {
-    setLocale(ctx.locale);
-    render();
-    if (modalFile) renderModal();
+    hostLocale = ctx.locale;
+    if (userLocale === null) {
+      applyEffectiveLocale();
+      render();
+      if (modalFile || updateModalOpen) renderModal();
+    }
   }
 }
 
@@ -1057,6 +1627,10 @@ function receive(data: unknown) {
   const r = data as Report | undefined;
   if (!r || !Array.isArray(r.projects)) return;
   report = r;
+  if (r.locale !== undefined) {
+    userLocale = r.locale ?? null;
+    applyEffectiveLocale();
+  }
   if (r.focus) {
     const hit = r.projects.find((p) => p.path === r.focus);
     if (hit) view = {kind: 'project', path: hit.path};
@@ -1064,12 +1638,14 @@ function receive(data: unknown) {
   render();
 }
 
-setLocale(navigator.language);
+applyEffectiveLocale();
 $('#main').innerHTML = `<p class="loading">${esc(t('loading'))}</p>`;
 app.ontoolresult = (res) => receive(res.structuredContent);
 app.onhostcontextchanged = (ctx) => applyContext(ctx);
 
 await app.connect();
-canOpenAuxPane = Boolean(app.getHostCapabilities()?.message);
+const hostCaps = app.getHostCapabilities();
+canOpenAuxPane = Boolean(hostCaps?.message);
+canOpenLinks = Boolean(hostCaps?.openLinks);
 applyContext(app.getHostContext());
 if (!report) await loadInitial();

@@ -15,11 +15,13 @@ import {
   isRegistered,
   listInstalledPlugins,
   loadKits,
+  personalSkills,
   pluginLogoOrigins,
   readAllowedFile,
   runReset,
   runSync,
   saveKitsFile,
+  setLocalePref,
   setOverride,
   setProjectIgnored,
 } from '../lib/router.mjs';
@@ -135,23 +137,50 @@ const TOOLS = [
     inputSchema: {type: 'object', properties: {}},
     _meta: APP_ONLY,
   },
+  {
+    name: 'app_set_locale',
+    description: 'Panel only: persist the preferred UI locale (or "auto" to follow Antigravity host locale).',
+    inputSchema: {
+      type: 'object',
+      required: ['locale'],
+      properties: {locale: {type: 'string'}},
+    },
+    _meta: APP_ONLY,
+  },
 ];
 
 const log = (m) => process.stderr.write(`[skill-router] ${m}\n`);
+
+const UNCHANGED_STATUSES = new Set(['UNCHANGED', 'CLEAN_NONE', 'SKIP_IGNORED', 'SKIP_INVALID']);
+const countChanged = (projects) => projects.filter((p) => !UNCHANGED_STATUSES.has(p.status)).length;
 
 function summarize(report) {
   const lines = [...report.projects].sort((a, b) => a.name.localeCompare(b.name)).map((p) => {
     if (p.missing) return `- ${p.name}: folder not reachable`;
     if (p.ignored) return `- ${p.name}: routing paused (all ${p.totalSkillCount} personal Skills)`;
-    const on = report.kits.filter((k) => p.kits[k.id]?.on).map((k) => (typeof k.name === 'string' ? k.name : k.name.en || k.id));
-    const pinnedKits = report.kits.filter((k) => p.kits[k.id]?.user !== null && p.kits[k.id]?.user !== undefined).map((k) => k.id);
+    const on = report.kits
+      .filter((k) => (p.kits[k.id]?.skills.length ?? 0) > 0)
+      .map((k) => {
+        const label = typeof k.name === 'string' ? k.name : k.name.en || Object.values(k.name)[0] || k.id;
+        const active = p.kits[k.id].skills.length;
+        return k.kind === 'kit' && active < k.skills.length ? `${label} (${active}/${k.skills.length})` : label;
+      });
+    const pinnedItems = report.kits
+      .filter((k) => p.kits[k.id]?.user !== null && p.kits[k.id]?.user !== undefined)
+      .map((k) => k.id);
+    for (const k of report.kits) {
+      if (k.kind !== 'kit') continue;
+      for (const [s, st] of Object.entries(p.kits[k.id]?.skillStates || {})) {
+        if (st.user !== null && st.user !== undefined) pinnedItems.push(`skill:${s}`);
+      }
+    }
     const hiddenPlugins = report.plugins.filter((pl) => pl.enabled && p.plugins?.[pl.id]?.on === false).map((pl) => pl.id);
     const counts = p.totalSkillCount ? ` [${p.activeSkillCount}/${p.totalSkillCount} Skills]` : '';
     const extra = [
-      pinnedKits.length ? `pinned: ${pinnedKits.join(', ')}` : '',
+      pinnedItems.length ? `pinned: ${[...new Set(pinnedItems)].join(', ')}` : '',
       hiddenPlugins.length ? `hidden Plugins: ${hiddenPlugins.join(', ')}` : '',
     ].filter(Boolean);
-    return `- ${p.name}${counts}: ${on.join(', ') || 'base Skills only'}${extra.length ? ` (${extra.join('; ')})` : ''}`;
+    return `- ${p.name}${counts}: ${on.join(', ') || 'built-in Skills only'}${extra.length ? ` (${extra.join('; ')})` : ''}`;
   });
   let text = `Personal Skills, Kits & Plugins per Project:\n${lines.join('\n') || '(no registered Projects)'}`;
   if (report.notices.length) text += `\n\nNotices: ${report.notices.map((n) => n.code).join(', ')}`;
@@ -168,22 +197,27 @@ function requireProject(p) {
   return root;
 }
 
-function validateTargetItem(itemId, value) {
-  if (value === null) return; // Always allow clearing stale pins
+function validateTargetItem(itemId, value, allKits) {
+  if (value === null) return null; // Always allow clearing stale pins
   if (itemId.startsWith('plugin:')) {
     const pid = itemId.slice('plugin:'.length);
     const plugin = listInstalledPlugins().find((p) => p.id === pid);
     if (!plugin) throw new Error(`Unknown Plugin: ${pid}`);
     if (plugin.locked) throw new Error(`Plugin "${pid}" cannot be excluded per Project.`);
     if (!plugin.enabled) throw new Error(`Plugin "${pid}" is disabled globally in Settings.`);
-    return;
+    return null;
   }
-  if (!loadKits().kits.some((k) => k.id === itemId)) {
-    throw new Error(`Unknown Kit: ${itemId}`);
+  if (itemId.startsWith('skill:')) {
+    const sid = itemId.slice('skill:'.length);
+    if (!personalSkills().has(sid)) throw new Error(`Unknown Skill: ${sid}`);
+    return null;
   }
+  const hit = allKits.find((k) => k.id === itemId);
+  if (!hit) throw new Error(`Unknown Kit: ${itemId}`);
+  return hit;
 }
 
-function callTool(name, args = {}) {
+async function callTool(name, args = {}) {
   if (name === 'skill_router' || name === 'app_get_report') {
     const report = buildReport();
     if (args.project) report.focus = path.resolve(String(args.project));
@@ -192,10 +226,15 @@ function callTool(name, args = {}) {
   if (name === 'app_set_kit') {
     const root = requireProject(args.project);
     const itemId = String(args.kit || '');
-    const value = {on: true, off: false, auto: null}[args.value];
+    const value = args.value === 'on' ? true : args.value === 'off' ? false : args.value === 'auto' ? null : undefined;
     if (value === undefined) throw new Error('value must be on, off or auto');
-    validateTargetItem(itemId, value);
-    setOverride(root, itemId, value);
+    const allKits = loadKits().kits;
+    const kit = validateTargetItem(itemId, value, allKits) ?? allKits.find((k) => k.id === itemId && k.kind === 'kit');
+    const sharedWithOther = new Set(allKits.filter((k) => k.kind === 'kit' && k.id !== kit?.id).flatMap((k) => k.skills));
+    const clearKeys = kit?.kind === 'kit'
+      ? (value === null ? kit.skills : kit.skills.filter((s) => !sharedWithOther.has(s))).map((s) => `skill:${s}`)
+      : [];
+    setOverride(root, itemId, value, {clearKeys});
     const s = runSync([root]);
     return result(buildReport(), {code: 'saved', status: s.projects[0]?.status});
   }
@@ -214,14 +253,14 @@ function callTool(name, args = {}) {
   if (name === 'app_rescan') {
     const targets = args.project ? [requireProject(args.project)] : discoverProjects().map((p) => p.path);
     const s = runSync(targets);
-    const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
+    const changed = countChanged(s.projects);
     return result(buildReport(), {code: 'rescanned', count: targets.length, changed});
   }
   if (name === 'app_reset_all') {
     const targets = discoverProjects().map((p) => p.path);
     const clear = args.clearOverrides !== false;
-    const s = runReset(targets, {clearOverrides: clear});
-    const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
+    const s = runReset(targets, {clearOverrides: clear, clearAllOverrides: clear});
+    const changed = countChanged(s.projects);
     return result(buildReport(), {code: 'restored', count: targets.length, changed});
   }
   if (name === 'app_read_file') {
@@ -235,21 +274,31 @@ function callTool(name, args = {}) {
     saveKitsFile(args.content);
     const targets = discoverProjects().map((p) => p.path);
     const s = runSync(targets);
-    const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
+    const changed = countChanged(s.projects);
     return result(buildReport(), {code: 'kits_saved', count: targets.length, changed});
   }
   if (name === 'app_check_update') {
-    const update = checkForUpdate();
+    const update = await checkForUpdate();
     return {
       content: [{type: 'text', text: `Update status: ${update.status} (v${update.currentVersion})`}],
       structuredContent: {update},
     };
   }
   if (name === 'app_apply_update') {
-    const update = applyUpdate();
+    const update = await applyUpdate();
+    const msg = update.status === 'updated'
+      ? `Updated: v${update.oldVersion} -> v${update.newVersion}`
+      : `Already up to date (v${update.newVersion})`;
     return {
-      content: [{type: 'text', text: `Updated: v${update.oldVersion} -> v${update.newVersion}`}],
+      content: [{type: 'text', text: msg}],
       structuredContent: {update},
+    };
+  }
+  if (name === 'app_set_locale') {
+    const pref = setLocalePref(args.locale);
+    return {
+      content: [{type: 'text', text: `Locale: ${pref.locale || 'auto'}`}],
+      structuredContent: {locale: pref.locale},
     };
   }
   throw new Error(`Unknown tool: ${name}`);
@@ -268,7 +317,7 @@ function uiMeta() {
   return origins.length ? {prefersBorder: false, csp: {resourceDomains: origins}} : {prefersBorder: false};
 }
 
-function handle(method, params = {}) {
+async function handle(method, params = {}) {
   switch (method) {
     case 'initialize':
       return {
@@ -282,7 +331,7 @@ function handle(method, params = {}) {
       return {tools: TOOLS};
     case 'tools/call':
       try {
-        return callTool(params.name, params.arguments || {});
+        return await callTool(params.name, params.arguments || {});
       } catch (e) {
         log(e?.stack || String(e));
         return {isError: true, content: [{type: 'text', text: `Error: ${e?.message || e}`}]};
@@ -299,19 +348,24 @@ function handle(method, params = {}) {
   }
 }
 
-const rl = readline.createInterface({input: process.stdin, crlfDelay: Infinity});
-rl.on('line', (line) => {
+async function processLine(line) {
   if (!line.trim()) return;
   let req;
   try { req = JSON.parse(line); } catch { return; }
   if (req.id === undefined || req.id === null) return; // notification
   const resp = {jsonrpc: '2.0', id: req.id};
   try {
-    resp.result = handle(req.method, req.params);
+    resp.result = await handle(req.method, req.params);
   } catch (e) {
     log(e?.stack || String(e));
     resp.error = {code: e?.code || -32603, message: String(e?.message || e)};
   }
   process.stdout.write(JSON.stringify(resp) + '\n');
+}
+
+const rl = readline.createInterface({input: process.stdin, crlfDelay: Infinity});
+let queue = Promise.resolve();
+rl.on('line', (line) => {
+  queue = queue.then(() => processLine(line));
 });
 log(`started v${VERSION}`);

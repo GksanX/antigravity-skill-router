@@ -10,7 +10,7 @@ const KNOWN_FLAGS = new Set([
   '--dry-run', '--json', '--report', '--check-update', '--update',
 ]);
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const flag = (f) => args.includes(f);
   const unknown = args.filter((a) => a.startsWith('-') && !KNOWN_FLAGS.has(a));
@@ -45,7 +45,7 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
   }
 
   if (flag('--check-update')) {
-    const info = checkForUpdate();
+    const info = await checkForUpdate();
     if (flag('--json')) process.stdout.write(JSON.stringify(info, null, 2) + '\n');
     else process.stdout.write(`${info.status} (current v${info.currentVersion}${info.latestVersion && info.latestVersion !== info.currentVersion ? `, latest v${info.latestVersion}` : ''}${info.error ? `: ${info.error}` : ''})\n`);
     if (info.status === 'error') process.exitCode = 1;
@@ -54,7 +54,13 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
 
   if (flag('--update')) {
     try {
-      const res = applyUpdate();
+      if (flag('--dry-run')) {
+        const info = await checkForUpdate();
+        if (flag('--json')) process.stdout.write(JSON.stringify(info, null, 2) + '\n');
+        else process.stdout.write(`[DRY-RUN] ${info.status} (current v${info.currentVersion}${info.latestVersion && info.latestVersion !== info.currentVersion ? `, latest v${info.latestVersion}` : ''})\n`);
+        return;
+      }
+      const res = await applyUpdate();
       if (flag('--json')) process.stdout.write(JSON.stringify(res, null, 2) + '\n');
       else if (res.status === 'updated') {
         process.stdout.write(`Updated Skill Router: v${res.oldVersion} -> v${res.newVersion} (${res.oldSha}..${res.newSha}). Reload the Plugin in Antigravity Customizations.\n`);
@@ -81,7 +87,11 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
   const dryRun = flag('--dry-run');
   const reset = flag('--reset');
   const summary = reset
-    ? runReset(targets, {dryRun, clearOverrides: flag('--clear-overrides')})
+    ? runReset(targets, {
+        dryRun,
+        clearOverrides: flag('--clear-overrides'),
+        clearAllOverrides: flag('--all') && flag('--clear-overrides'),
+      })
     : runSync(targets, {dryRun});
 
   if (flag('--json')) {
@@ -100,4 +110,7 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
   }
 }
 
-main();
+main().catch((e) => {
+  process.stderr.write(`${e?.message || e}\n`);
+  process.exitCode = 1;
+});

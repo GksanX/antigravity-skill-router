@@ -38,6 +38,7 @@ File: `~/.gemini/config/skill-router/kits.json`
 | `skills` | yes | Personal Skill folder names in `~/.gemini/config/skills/`. Missing Skill names are flagged in the panel and never written to `exclude`. |
 | `name`, `description` | no | A string, or a map of locale to string (`en`, `vi`, `zh-CN`, `ja`, …). |
 | `icon` | no | One emoji. Default 🧩. |
+| `logo`, `logoDark` | no | Optional local image path (relative to `~/.gemini/config/skill-router/`, <=48 KB) or safe `data:image/...` URI. Sibling `-light`/`-dark` files are paired automatically. |
 | `detect` | no | Rules below. The Kit turns on automatically when any rule matches. |
 
 Any personal Skill in `~/.gemini/config/skills/` that is not listed in any Kit automatically appears in the panel as an individual toggle (default on).

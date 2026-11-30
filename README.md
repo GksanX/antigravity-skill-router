@@ -10,22 +10,22 @@ Every Skill or Plugin loaded into a conversation adds instructions and tool sche
 - **Smart Kits & Plugin Rules (`kits.json`)**: Group related personal Skills into Kits and add optional auto-detection rules for stack-specific Plugins (such as `cloudflare`, `firebase`, `android`) using declarative rules (`files` up to 3 levels deep, multi-ecosystem `dependencies` across npm/Python/Rust/Go/PHP, `nameKeywords`, `pathKeywords`, `topLevelKeywords`, `notKeywords`, order-independent `withKits`, `always`).
 - **Per-Project Plugin Routing (`.agents/plugins.json`)**: Hide any globally-enabled Plugin (Skills + MCP + Rules + Hooks) inside Projects that don't need it — without disabling the Plugin globally. Globally-disabled Plugins stay off until enabled in Settings.
 - **Interactive Panel** in the sidebar, the side pane `+` menu, or by asking the agent to open Skill Router:
-  - Auto-detects Project app icons/favicons (`public/favicon.*`, `<link rel="icon">`, Tauri/assets icons) with emoji fallback.
-  - Shows active Skill counts, expandable Skill chips per Kit, search filtering, built-in **Project Rule viewer** (`AGENTS.md`, `.agents/rules/*.md`), and built-in **`kits.json` JSON editor** (works in both Global Sidebar and Side Pane!).
-  - Light/dark themes and 12 languages (English, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil), Русский, Bahasa Indonesia).
+  - Auto-detects light/dark Project, Plugin, Kit, and Skill icons (`favicon.*`, inline SVG `<link rel="icon">`, web app manifests, `package.json`/Tauri/Expo/`.directory`, `SKILL.md` frontmatter) with emoji fallback.
+  - Shows active Skill counts, expandable Kits with per-Skill individual toggles, hover info popovers, search filtering, built-in **Project Rule viewer** (`AGENTS.md`, `.agents/rules/*.md`), and built-in **`kits.json` JSON editor** (works in both Global Sidebar and Side Pane!).
+  - Always-visible **Reload** button, **in-panel language switcher** (12 languages + Auto, persisted in `prefs.json`), and light/dark theme sync.
 - **Auto sync** when a conversation starts in a Project (`SessionStart` hook).
-- **Safe writes, on-demand updates & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json` (cleaning up deleted Skills/Plugins while preserving custom `entries`/`inherits`/`exclude`), adds `.agents/skills.json` and `.agents/plugins.json` to `.git/info/exclude` (including git worktrees), includes an on-demand **Check for updates / Update** button (`git pull --ff-only`, no background network calls), and restores stock Antigravity defaults in one click or one CLI command.
+- **Safe writes, on-demand GitHub updates & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json` (cleaning up deleted Skills/Plugins while preserving custom `entries`/`inherits`/`exclude`), adds `.agents/skills.json` and `.agents/plugins.json` to `.git/info/exclude` (including git worktrees), includes an always-accessible **Updates** button (`git pull --ff-only` for Git installs + GitHub manifest check & link for non-Git installs, zero background network calls), and restores stock Antigravity defaults in one click or one CLI command.
 - Zero runtime dependencies. Linux, macOS and Windows. Node.js 18 or newer.
 
 ## Install
 
 ```bash
-git clone https://github.com/GksanX/skill-router ~/.gemini/config/plugins/skill-router
+git clone https://github.com/GksanX/antigravity-skill-router ~/.gemini/config/plugins/skill-router
 ```
 
-On Windows (PowerShell): `git clone https://github.com/GksanX/skill-router "$HOME\.gemini\config\plugins\skill-router"`.
+On Windows (PowerShell): `git clone https://github.com/GksanX/antigravity-skill-router "$HOME\.gemini\config\plugins\skill-router"`.
 
-Open **Skill Router** from the sidebar and press **Rescan all**.
+Open **Skill Router** from the sidebar and press **Sync all**.
 
 ## Personal Kits & Plugin Rules (`kits.json`)
 
