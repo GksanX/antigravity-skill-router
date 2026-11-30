@@ -1,12 +1,24 @@
 #!/usr/bin/env node
 // Skill Router MCP App server (stdio, newline-delimited JSON-RPC 2.0).
 // One tool the model and the sidebar can open, plus app-only tools the panel
-// calls to read the report, pin Kits per Project, and rescan.
+// calls to read the report, pin Kits per Project, pause/resume, rescan, and reset.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import {fileURLToPath} from 'node:url';
-import {VERSION, buildReport, discoverProjects, isRegistered, pluginLogoOrigins, runSync, setOverride} from '../lib/router.mjs';
+import {
+  VERSION,
+  buildReport,
+  clearOverrides,
+  discoverProjects,
+  isRegistered,
+  loadKits,
+  pluginLogoOrigins,
+  runReset,
+  runSync,
+  setOverride,
+  setProjectIgnored,
+} from '../lib/router.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_HTML = process.env.SKILL_ROUTER_APP_HTML || path.join(HERE, '..', 'dist', 'app.html');
@@ -30,18 +42,62 @@ const TOOLS = [
     name: 'skill_router',
     title: 'Skill Router',
     description:
-      'Open the Skill Router panel: shows which Skill Kits each Antigravity Project loads and lets the user pin Kits on or off per Project.',
+      'Open the Skill Router panel: shows which personal Skills and Kits each Antigravity Project loads and lets the user toggle them per Project.',
     inputSchema: {type: 'object', properties: {project: {type: 'string', description: 'Optional Project path to focus.'}}},
     _meta: PANE_META,
   },
-  {name: 'app_get_report', description: 'Panel only: current routing report.',
-    inputSchema: {type: 'object', properties: {}}, _meta: APP_ONLY},
-  {name: 'app_set_kit', description: 'Panel only: pin a Kit on/off for one Project, or return it to auto.',
-    inputSchema: {type: 'object', required: ['project', 'kit', 'value'], properties: {
-      project: {type: 'string'}, kit: {type: 'string'}, value: {type: 'string', enum: ['on', 'off', 'auto']}}},
-    _meta: APP_ONLY},
-  {name: 'app_rescan', description: 'Panel only: rescan one Project (or all) and rewrite skills.json files.',
-    inputSchema: {type: 'object', properties: {project: {type: 'string'}}}, _meta: APP_ONLY},
+  {
+    name: 'app_get_report',
+    description: 'Panel only: current routing report.',
+    inputSchema: {type: 'object', properties: {}},
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_set_kit',
+    description: 'Panel only: pin a Kit or personal Skill on/off for one Project, or return it to auto/default.',
+    inputSchema: {
+      type: 'object',
+      required: ['project', 'kit', 'value'],
+      properties: {
+        project: {type: 'string'},
+        kit: {type: 'string'},
+        value: {type: 'string', enum: ['on', 'off', 'auto']},
+      },
+    },
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_reset_pins',
+    description: 'Panel only: clear all manual pins for one Project and re-sync.',
+    inputSchema: {
+      type: 'object',
+      required: ['project'],
+      properties: {project: {type: 'string'}},
+    },
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_set_ignored',
+    description: 'Panel only: pause routing (revert excludes + write ignore marker) or resume routing for one Project.',
+    inputSchema: {
+      type: 'object',
+      required: ['project', 'ignored'],
+      properties: {project: {type: 'string'}, ignored: {type: 'boolean'}},
+    },
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_rescan',
+    description: 'Panel only: rescan one Project (or all) and rewrite skills.json files.',
+    inputSchema: {type: 'object', properties: {project: {type: 'string'}}},
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_reset_all',
+    description: 'Panel only: cleanly remove Skill Router managed excludes from every Project to restore Antigravity defaults.',
+    inputSchema: {type: 'object', properties: {clearOverrides: {type: 'boolean'}}},
+    _meta: APP_ONLY,
+  },
 ];
 
 const log = (m) => process.stderr.write(`[skill-router] ${m}\n`);
@@ -49,12 +105,13 @@ const log = (m) => process.stderr.write(`[skill-router] ${m}\n`);
 function summarize(report) {
   const lines = [...report.projects].sort((a, b) => a.name.localeCompare(b.name)).map((p) => {
     if (p.missing) return `- ${p.name}: folder not reachable`;
-    if (p.ignored) return `- ${p.name}: ignored by the router`;
+    if (p.ignored) return `- ${p.name}: routing paused (all ${p.totalSkillCount} personal Skills)`;
     const on = report.kits.filter((k) => p.kits[k.id]?.on).map((k) => (typeof k.name === 'string' ? k.name : k.name.en || k.id));
     const pinned = report.kits.filter((k) => p.kits[k.id]?.user !== null && p.kits[k.id]?.user !== undefined).map((k) => k.id);
-    return `- ${p.name}: ${on.join(', ') || 'base Skills only'}${pinned.length ? ` (pinned: ${pinned.join(', ')})` : ''}`;
+    const counts = p.totalSkillCount ? ` [${p.activeSkillCount}/${p.totalSkillCount} Skills]` : '';
+    return `- ${p.name}${counts}: ${on.join(', ') || 'base Skills only'}${pinned.length ? ` (pinned: ${pinned.join(', ')})` : ''}`;
   });
-  let text = `Skill Kits per Project:\n${lines.join('\n')}`;
+  let text = `Personal Skills & Kits per Project:\n${lines.join('\n') || '(no registered Projects)'}`;
   if (report.notices.length) text += `\n\nNotices: ${report.notices.map((n) => n.code).join(', ')}`;
   return text;
 }
@@ -77,17 +134,40 @@ function callTool(name, args = {}) {
   }
   if (name === 'app_set_kit') {
     const root = requireProject(args.project);
+    const kitId = String(args.kit || '');
     const value = {on: true, off: false, auto: null}[args.value];
     if (value === undefined) throw new Error('value must be on, off or auto');
-    setOverride(root, String(args.kit), value);
+    if (value !== null && !loadKits().kits.some((k) => k.id === kitId)) {
+      throw new Error(`Unknown Kit: ${kitId}`);
+    }
+    setOverride(root, kitId, value);
     const s = runSync([root]);
     return result(buildReport(), {code: 'saved', status: s.projects[0]?.status});
+  }
+  if (name === 'app_reset_pins') {
+    const root = requireProject(args.project);
+    clearOverrides([root]);
+    const s = runSync([root]);
+    return result(buildReport(), {code: 'pins_reset', status: s.projects[0]?.status});
+  }
+  if (name === 'app_set_ignored') {
+    const root = requireProject(args.project);
+    const ignored = Boolean(args.ignored);
+    setProjectIgnored(root, ignored);
+    return result(buildReport(), {code: ignored ? 'paused' : 'resumed'});
   }
   if (name === 'app_rescan') {
     const targets = args.project ? [requireProject(args.project)] : discoverProjects().map((p) => p.path);
     const s = runSync(targets);
     const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
     return result(buildReport(), {code: 'rescanned', count: targets.length, changed});
+  }
+  if (name === 'app_reset_all') {
+    const targets = discoverProjects().map((p) => p.path);
+    const clear = args.clearOverrides !== false;
+    const s = runReset(targets, {clearOverrides: clear});
+    const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
+    return result(buildReport(), {code: 'restored', count: targets.length, changed});
   }
   throw new Error(`Unknown tool: ${name}`);
 }
@@ -100,12 +180,19 @@ function appHtml() {
   }
 }
 
+function uiMeta() {
+  const origins = pluginLogoOrigins();
+  return origins.length ? {prefersBorder: false, csp: {resourceDomains: origins}} : {prefersBorder: false};
+}
+
 function handle(method, params = {}) {
   switch (method) {
     case 'initialize':
-      return {protocolVersion: params.protocolVersion || '2025-06-18',
+      return {
+        protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: {tools: {listChanged: false}, resources: {listChanged: false}},
-        serverInfo: {name: 'skill-router', version: VERSION}};
+        serverInfo: {name: 'skill-router', version: VERSION},
+      };
     case 'ping':
       return {};
     case 'tools/list':
@@ -117,19 +204,13 @@ function handle(method, params = {}) {
         log(e?.stack || String(e));
         return {isError: true, content: [{type: 'text', text: `Error: ${e?.message || e}`}]};
       }
-    case 'resources/list': {
-      const origins = pluginLogoOrigins();
-      const ui = origins.length ? {prefersBorder: false, csp: {resourceDomains: origins}} : {prefersBorder: false};
-      return {resources: [{uri: APP_URI, name: 'Skill Router', mimeType: APP_MIME, _meta: {ui}}]};
-    }
+    case 'resources/list':
+      return {resources: [{uri: APP_URI, name: 'Skill Router', mimeType: APP_MIME, _meta: {ui: uiMeta()}}]};
     case 'resources/templates/list':
       return {resourceTemplates: []};
-    case 'resources/read': {
+    case 'resources/read':
       if (params.uri !== APP_URI) throw Object.assign(new Error(`Unknown resource: ${params.uri}`), {code: -32602});
-      const origins = pluginLogoOrigins();
-      const ui = origins.length ? {prefersBorder: false, csp: {resourceDomains: origins}} : {prefersBorder: false};
-      return {contents: [{uri: APP_URI, mimeType: APP_MIME, text: appHtml(), _meta: {ui}}]};
-    }
+      return {contents: [{uri: APP_URI, mimeType: APP_MIME, text: appHtml(), _meta: {ui: uiMeta()}}]};
     default:
       throw Object.assign(new Error(`Method not found: ${method}`), {code: -32601});
   }

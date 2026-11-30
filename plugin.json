@@ -1,7 +1,7 @@
 {
   "name": "skill-router",
   "displayName": "Skill Router",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Route your personal Skills (~/.gemini/config/skills/) per Antigravity Project via Kits and switches — without conflicting with global Plugins.",
   "logo": "assets/logo.svg",
   "author": {"name": "GksanX", "url": "https://github.com/GksanX"},

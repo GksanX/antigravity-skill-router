@@ -11,6 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const depsDir = process.env.SKILL_ROUTER_BUILD_DIR ? path.resolve(process.env.SKILL_ROUTER_BUILD_DIR) : root;
 const require = createRequire(path.join(depsDir, 'package.json'));
 const esbuild = require('esbuild');
+const pluginMeta = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8'));
 
 const out = await esbuild.build({
   entryPoints: [path.join(root, 'app', 'app.ts')],
@@ -20,6 +21,7 @@ const out = await esbuild.build({
   minify: true,
   legalComments: 'none',
   write: false,
+  define: {__APP_VERSION__: JSON.stringify(pluginMeta.version || '0.3.0')},
   nodePaths: [path.join(depsDir, 'node_modules')],
   logLevel: 'warning',
 });

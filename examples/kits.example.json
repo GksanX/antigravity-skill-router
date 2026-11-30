@@ -7,8 +7,20 @@
       "description": {"en": "Notebooks, pandas and plotting.", "vi": "Notebook, pandas và vẽ biểu đồ."},
       "skills": ["jupyter-notebooks", "pandas-analysis"],
       "detect": {
-        "files": ["*.ipynb", "requirements.txt", "notebooks/*.ipynb"],
+        "files": ["*.ipynb", "notebooks/*.ipynb"],
+        "dependencies": ["pandas", "numpy", "scikit-learn", "jupyter*"],
         "nameKeywords": ["data", "analysis"]
+      }
+    },
+    {
+      "id": "rust-backend",
+      "icon": "🦀",
+      "name": "Rust backend",
+      "description": "Async Rust services and Cargo workspace helpers.",
+      "skills": ["rust-async-patterns"],
+      "detect": {
+        "files": ["Cargo.toml", "*/Cargo.toml"],
+        "dependencies": ["tokio", "axum", "actix-web"]
       }
     },
     {
@@ -19,26 +31,16 @@
       "skills": ["docs-style-guide"],
       "detect": {
         "files": ["mkdocs.yml", "docusaurus.config.*", "docs/*.md"],
-        "withKits": []
+        "withKits": ["data-science"]
       }
     },
     {
       "id": "everyday",
       "icon": "🧰",
       "name": "Everyday helpers",
-      "description": "Skills you want in every Project.",
+      "description": "Personal Skills you want in every Project.",
       "skills": ["prompt-helper"],
       "detect": {"always": true}
-    },
-    {
-      "id": "figma",
-      "plugin": "figma",
-      "icon": "🎨",
-      "name": "Figma",
-      "description": "Route a Marketplace Plugin's Skills per Project too.",
-      "skills": ["figma-to-code"],
-      "defaultOn": ["figma-to-code"],
-      "detect": {"files": ["*.fig", "design/*"], "dependencies": ["@figma/*"]}
     }
   ]
 }

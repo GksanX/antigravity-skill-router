@@ -13,34 +13,50 @@ const mk = (p, text) => {
   if (text !== undefined) fs.writeFileSync(p, text);
 };
 
-// Personal skills: 2 in a Kit, 1 in an always-on Kit, 1 ungrouped solo Skill
+// Personal skills: 2 in video Kit, 1 in writing Kit, 1 in always-on Kit, 1 ungrouped solo Skill (with BOM)
 mk(path.join(cfg, 'skills', 'video-director', 'SKILL.md'), '---\nname: video-director\ndescription: Plan video scripts.\n---\n');
 mk(path.join(cfg, 'skills', 'motion-studio', 'SKILL.md'), '---\nname: motion-studio\ndescription: Render 2.5D motion.\n---\n');
+mk(path.join(cfg, 'skills', 'script-writer', 'SKILL.md'), '---\nname: script-writer\ndescription: Draft long-form scripts.\n---\n');
 mk(path.join(cfg, 'skills', 'disk-clean', 'SKILL.md'), '---\nname: disk-clean\ndescription: Clean caches.\n---\n');
-mk(path.join(cfg, 'skills', 'solo-notes', 'SKILL.md'), '---\nname: Solo Notes\ndescription: Take quick notes.\n---\n');
+mk(path.join(cfg, 'skills', 'solo-notes', 'SKILL.md'), '\uFEFF---\nname: "Solo Notes"\ndescription: "Take quick notes."\n---\n');
 
 // Installed Plugins (read-only status in report, never mutated)
 mk(path.join(cfg, 'plugins', 'cloudflare', 'plugin.json'), JSON.stringify({name: 'cloudflare', displayName: 'Cloudflare', description: 'CF'}));
 mk(path.join(cfg, 'plugins', 'caveman', 'plugin.json'), JSON.stringify({name: 'caveman', description: 'Terse'}));
 mk(path.join(cfg, 'config.json'), JSON.stringify({plugins: {cloudflare: {enabled: false}, caveman: {enabled: true}}}));
 
-// User Kits
+// User Kits — intentionally place `writing` (withKits: ['video']) BEFORE `video` to verify order independence,
+// and include a missing skill name in `video` plus an empty Kit with only missing skills.
 mk(
   path.join(cfg, 'skill-router', 'kits.json'),
   JSON.stringify({
     kits: [
       {
+        id: 'writing',
+        icon: '📖',
+        name: 'Writing',
+        skills: ['script-writer'],
+        detect: {withKits: ['video'], nameKeywords: ['', 'essay']},
+      },
+      {
         id: 'video',
         icon: '🎬',
         name: 'Video',
-        skills: ['video-director', 'motion-studio'],
-        detect: {files: ['production.json', '*/production.json'], dependencies: ['remotion']},
+        skills: ['video-director', 'motion-studio', 'ghost-skill'],
+        detect: {files: ['production.json', '*/production.json', 'packages/*/video.config.*'], dependencies: ['Remotion']},
       },
       {
         id: 'general',
         icon: '🧹',
         name: 'General',
         skills: ['disk-clean'],
+        detect: {always: true},
+      },
+      {
+        id: 'empty-kit',
+        icon: '🕳️',
+        name: 'Empty Kit',
+        skills: ['not-installed-yet'],
         detect: {always: true},
       },
     ],
@@ -50,6 +66,7 @@ mk(
 // Projects
 const projVideo = path.join(tmp, 'proj-video');
 const projPlain = path.join(tmp, 'proj-plain');
+const projMono = path.join(tmp, 'proj-mono');
 const projMissing = path.join(tmp, 'proj-unmounted');
 mk(path.join(projVideo, 'production.json'), '{}');
 mk(path.join(projVideo, 'AGENTS.md'), '# rules\n');
@@ -59,124 +76,215 @@ mk(path.join(projPlain, 'subrepo', '.git', 'HEAD'), 'ref: refs/heads/main\n');
 mk(path.join(projPlain, 'subrepo', 'production.json'), '{}');
 // Custom user exclude in projPlain must be preserved
 mk(path.join(projPlain, '.agents', 'skills.json'), JSON.stringify({exclude: ['my-custom-exclude']}));
+// 3-level glob match inside packages/app/video.config.ts
+mk(path.join(projMono, 'packages', 'app', 'video.config.ts'), 'export default {};\n');
 
 const reg = (id, name, p) =>
   mk(path.join(cfg, 'projects', `${id}.json`), JSON.stringify({id, name, projectResources: {resources: [{folderUri: pathToFileURL(p).href}]}}));
 reg('p1', 'Video', projVideo);
 reg('p2', 'Plain', projPlain);
-reg('p3', 'Unmounted', projMissing);
+reg('p3', 'Mono', projMono);
+reg('p4', 'Unmounted', projMissing);
 
 const router = await import('../lib/router.mjs');
 
-test('loads user Kits and surfaces ungrouped personal Skills automatically', () => {
-  const {kits, errors} = router.loadKits();
+test('loads user Kits, separates missing skills, and surfaces ungrouped personal Skills (with BOM)', () => {
+  const {kits, errors, hasKitsFile} = router.loadKits();
   assert.deepEqual(errors, []);
+  assert.equal(hasKitsFile, true);
   assert.deepEqual(kits.map((k) => [k.id, k.kind]), [
+    ['writing', 'kit'],
     ['video', 'kit'],
     ['general', 'kit'],
+    ['empty-kit', 'kit'],
     ['skill:solo-notes', 'skill'],
   ]);
+  const video = kits.find((k) => k.id === 'video');
+  assert.deepEqual(video.skills, ['video-director', 'motion-studio']);
+  assert.deepEqual(video.missingSkills, ['ghost-skill']);
   const solo = kits.find((k) => k.id === 'skill:solo-notes');
   assert.equal(solo.name, 'Solo Notes');
   assert.equal(solo.description, 'Take quick notes.');
 });
 
-test('detects Kits per Project and skips nested .git repos', () => {
+test('detects Kits with 3-level globs, order-independent withKits, empty keyword guard, and nested .git skip', () => {
   const {kits} = router.loadKits();
   const v = router.effectiveKits(projVideo, kits);
   assert.equal(v.video.on, true);
+  assert.equal(v.writing.on, true); // declared BEFORE video in kits.json!
+  assert.ok(v.writing.signals.includes('kit: video'));
   assert.equal(v.general.on, true);
-  assert.equal(v['skill:solo-notes'].on, true);
+  assert.equal(v['empty-kit'].on, false);
+  assert.equal(v['empty-kit'].empty, true);
+
+  const m = router.effectiveKits(projMono, kits);
+  assert.equal(m.video.on, true);
+  assert.ok(m.video.signals.includes('packages/app/video.config.ts'));
 
   const p = router.effectiveKits(projPlain, kits);
   assert.equal(p.video.on, false);
+  assert.equal(p.writing.on, false); // empty keyword '' did NOT match!
   assert.equal(p.general.on, true);
   assert.equal(p['skill:solo-notes'].on, true);
 });
 
-test('sync writes only per-Project excludes, preserves custom excludes, never touches global skills.json', () => {
-  const s1 = router.runSync([projVideo, projPlain]);
-  assert.equal(fs.existsSync(path.join(cfg, 'skills.json')), false);
+test('manual pins win over auto detection and cascade cleanly to withKits dependents', () => {
+  // Pinning video ON in projPlain cascades to writing (withKits: ['video'])
+  router.setOverride(projPlain, 'video', true);
+  router.setOverride(projPlain, 'skill:solo-notes', false);
+  router.runSync([projPlain]);
+  const {kits} = router.loadKits();
+  const effOn = router.effectiveKits(projPlain, kits);
+  assert.equal(effOn.video.on, true);
+  assert.equal(effOn.writing.on, true);
+  assert.equal(effOn['skill:solo-notes'].on, false);
+  const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
+  assert.deepEqual(plainCfg.exclude.sort(), ['my-custom-exclude', 'solo-notes']);
 
-  // projVideo uses all managed personal Skills -> no .agents/skills.json needed
-  assert.equal(s1.projects[0].status, 'CLEAN_NONE');
+  // Pinning video OFF in projVideo cascades to turn writing OFF too
+  router.setOverride(projVideo, 'video', false);
+  const effOff = router.effectiveKits(projVideo, kits);
+  assert.equal(effOff.video.on, false);
+  assert.equal(effOff.writing.on, false);
+  assert.equal(effOff.writing.auto, true); // pure auto remembers it would be on
+
+  router.clearOverrides([projPlain, projVideo]);
+  router.runSync([projPlain, projVideo]);
+});
+
+test('sync writes only installed personal excludes, preserves custom excludes, and cleans deleted skills via state ledger', () => {
+  // Add a temporary personal skill, exclude it on projPlain, then delete the skill from disk
+  const tempSkillDir = path.join(cfg, 'skills', 'ephemeral-skill');
+  mk(path.join(tempSkillDir, 'SKILL.md'), '---\nname: ephemeral-skill\ndescription: Temp.\n---\n');
+  router.setOverride(projPlain, 'skill:ephemeral-skill', false);
+  router.runSync([projVideo, projPlain]);
+
+  assert.equal(fs.existsSync(path.join(cfg, 'skills.json')), false);
   assert.equal(fs.existsSync(path.join(projVideo, '.agents', 'skills.json')), false);
 
-  // projPlain excludes video-director & motion-studio, preserves my-custom-exclude
-  const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
-  assert.deepEqual(plainCfg.exclude.sort(), ['motion-studio', 'my-custom-exclude', 'video-director']);
+  let plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
+  assert.ok(plainCfg.exclude.includes('ephemeral-skill'));
+  assert.ok(!plainCfg.exclude.includes('ghost-skill')); // missing skills never written
+  assert.ok(plainCfg.exclude.includes('my-custom-exclude'));
+
+  // Delete ephemeral-skill from ~/.gemini/config/skills/; next sync must remove stale exclude via state.json!
+  fs.rmSync(tempSkillDir, {recursive: true, force: true});
+  router.clearOverrides([projPlain]);
+  router.runSync([projPlain]);
+  plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
+  assert.ok(!plainCfg.exclude.includes('ephemeral-skill'));
+  assert.ok(plainCfg.exclude.includes('my-custom-exclude'));
 
   // Second run is idempotent
   const s2 = router.runSync([projVideo, projPlain]);
   assert.deepEqual(s2.projects.map((p) => p.status), ['CLEAN_NONE', 'UNCHANGED']);
 });
 
-test('manual pins win over auto detection for both Kits and individual personal Skills', () => {
-  router.setOverride(projPlain, 'video', true);
-  router.setOverride(projPlain, 'skill:solo-notes', false);
-  router.runSync([projPlain]);
-  const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
-  assert.deepEqual(plainCfg.exclude.sort(), ['my-custom-exclude', 'solo-notes']);
-
-  router.setOverride(projPlain, 'video', null);
-  router.setOverride(projPlain, 'skill:solo-notes', null);
-  router.runSync([projPlain]);
-});
-
-test('report lists Kits, Projects, read-only Plugin states, and missing-drive notice', () => {
+test('report includes skill counts, missing-skill notice, honest outside statuses, and read-only plugins', () => {
   const r = router.buildReport();
-  assert.equal(r.projects.length, 3);
+  assert.equal(r.version, router.VERSION);
+  assert.equal(r.totalPersonalSkills, 5);
+  assert.equal(r.projects.length, 4);
+  const v = r.projects.find((p) => p.name === 'Video');
+  assert.equal(v.activeSkillCount, 5);
+  assert.equal(v.totalSkillCount, 5);
+  const pl = r.projects.find((p) => p.name === 'Plain');
+  assert.equal(pl.activeSkillCount, 2); // disk-clean + solo-notes
   assert.equal(r.projects.find((p) => p.name === 'Unmounted').missing, true);
   assert.ok(r.notices.some((n) => n.code === 'projects_missing'));
-  assert.equal(r.plugins.length, 2);
+  assert.ok(r.notices.some((n) => n.code === 'kits_missing_skills'));
+  assert.equal(r.outside.video.why, 'personal');
+  assert.equal(r.outside['empty-kit'].on, false);
+  assert.equal(r.outside['empty-kit'].why, 'missing');
   assert.equal(r.plugins.find((p) => p.id === 'caveman').enabled, true);
   assert.equal(r.plugins.find((p) => p.id === 'cloudflare').enabled, false);
-  assert.equal(r.outside.video.on, true);
 });
 
-test('runReset cleanly reverts managed excludes while preserving custom excludes', () => {
+test('runReset & setProjectIgnored cleanly revert excludes and support git worktrees', () => {
+  // Normal git repo
   const projOnlyManaged = path.join(tmp, 'proj-only-managed');
   mk(path.join(projOnlyManaged, 'readme.txt'), 'hi\n');
   mk(path.join(projOnlyManaged, '.git', 'info', 'exclude'), '# local\n');
 
-  router.runSync([projOnlyManaged, projPlain]);
-  assert.equal(fs.existsSync(path.join(projOnlyManaged, '.agents', 'skills.json')), true);
+  // Git worktree (.git file pointing to a worktree gitdir with commondir)
+  const commonGit = path.join(tmp, 'common-git');
+  const wtGit = path.join(commonGit, 'worktrees', 'wt1');
+  const projWt = path.join(tmp, 'proj-worktree');
+  mk(path.join(commonGit, 'info', 'exclude'), '# common\n');
+  mk(path.join(wtGit, 'commondir'), '../..\n');
+  mk(path.join(projWt, '.git'), `gitdir: ${wtGit}\n`);
+  mk(path.join(projWt, 'hello.txt'), 'wt\n');
+
+  router.runSync([projOnlyManaged, projWt, projPlain]);
   assert.ok(fs.readFileSync(path.join(projOnlyManaged, '.git', 'info', 'exclude'), 'utf8').includes('.agents/skills.json'));
+  assert.ok(fs.readFileSync(path.join(commonGit, 'info', 'exclude'), 'utf8').includes('.agents/skills.json'));
 
-  const res = router.runReset([projOnlyManaged, projPlain]);
-  assert.equal(res.projects[0].status, 'REMOVED');
+  // Pause routing must reset excludes immediately and create ignore marker
+  router.setProjectIgnored(projOnlyManaged, true);
+  assert.equal(router.isIgnored(projOnlyManaged), true);
   assert.equal(fs.existsSync(path.join(projOnlyManaged, '.agents', 'skills.json')), false);
-  assert.equal(fs.readFileSync(path.join(projOnlyManaged, '.git', 'info', 'exclude'), 'utf8').includes('.agents/skills.json'), false);
+  // Resume removes marker and re-syncs excludes
+  router.setProjectIgnored(projOnlyManaged, false);
+  assert.equal(router.isIgnored(projOnlyManaged), false);
+  assert.equal(fs.existsSync(path.join(projOnlyManaged, '.agents', 'skills.json')), true);
 
-  // projPlain still keeps the user's own custom exclude
+  // Full reset reverts worktree & normal repo, preserves custom excludes
+  const res = router.runReset([projOnlyManaged, projWt, projPlain], {clearOverrides: true});
+  assert.equal(res.projects[0].status, 'REMOVED');
+  assert.equal(res.projects[1].status, 'REMOVED');
+  assert.equal(fs.existsSync(path.join(projOnlyManaged, '.agents', 'skills.json')), false);
+  assert.equal(fs.readFileSync(path.join(commonGit, 'info', 'exclude'), 'utf8').includes('.agents/skills.json'), false);
   const plainCfg = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'skills.json'), 'utf8'));
   assert.deepEqual(plainCfg.exclude, ['my-custom-exclude']);
 });
 
-test('detects dependencies across Python, Rust, Go, and PHP manifests', () => {
+test('detects dependencies across Python (incl. extras), Rust (incl. dotted tables), Go, PHP, and workspaces', () => {
   const poly = path.join(tmp, 'proj-polyglot');
-  mk(path.join(poly, 'pyproject.toml'), '[project]\ndependencies = [\n  "fastapi>=0.110",\n  "scikit_learn==1.5"\n]\n');
+  mk(
+    path.join(poly, 'pyproject.toml'),
+    '[project]\ndependencies = [\n  "uvicorn[standard]>=0.30", # inline comment\n  "fastapi>=0.110",\n  "scikit_learn==1.5"\n]\n',
+  );
   mk(path.join(poly, 'requirements.txt'), '# comment\npandas>=2.0\n-r base.txt\n');
-  mk(path.join(poly, 'Cargo.toml'), '[dependencies]\ntokio = { version = "1", features = ["full"] }\nserde = "1"\n');
-  mk(path.join(poly, 'go.mod'), 'module example.com/app\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0\n)\n');
+  mk(
+    path.join(poly, 'src-tauri', 'Cargo.toml'),
+    '[dependencies]\ntokio = { version = "1", features = ["full"] }\n[dependencies.axum]\nversion = "0.7"\n',
+  );
+  mk(path.join(poly, 'backend', 'go.mod'), 'module example.com/app\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.10.0 // indirect\n)\n');
   mk(path.join(poly, 'composer.json'), JSON.stringify({require: {'laravel/framework': '^11.0'}}));
+  mk(path.join(poly, 'packages', 'web', 'package.json'), JSON.stringify({dependencies: {remotion: '^4.0.0'}}));
 
   const sig = router.scanSignals(poly);
-  for (const dep of ['fastapi', 'scikit-learn', 'pandas', 'tokio', 'serde', 'github.com/gin-gonic/gin', 'laravel/framework']) {
+  for (const dep of ['uvicorn', 'fastapi', 'scikit-learn', 'pandas', 'tokio', 'axum', 'github.com/gin-gonic/gin', 'laravel/framework', 'remotion']) {
     assert.ok(sig.deps.has(dep), `missing dep: ${dep}`);
   }
   assert.ok(sig.found.includes('pyproject.toml'));
   assert.ok(sig.found.includes('Cargo.toml'));
   assert.ok(sig.found.includes('go.mod'));
+
+  // Case-insensitive dependency matching ("Remotion" in kits.json matches "remotion" in package.json)
+  const {kits} = router.loadKits();
+  const det = router.effectiveKits(poly, kits, {}, sig);
+  assert.equal(det.video.on, true);
+  assert.ok(det.video.signals.includes('remotion'));
 });
 
-test('detects app icons inside Projects and skips oversized files', () => {
+test('detects app icons from standard paths & index.html, blocks traversal, and skips oversized files', () => {
   const withIcon = path.join(tmp, 'proj-icon');
   mk(path.join(withIcon, 'public', 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   assert.ok(router.projectLogo(withIcon)?.startsWith('data:image/svg+xml;base64,'));
 
+  const withHtmlIcon = path.join(tmp, 'proj-html-icon');
+  mk(path.join(withHtmlIcon, 'index.html'), '<html><head><link rel="icon" href="/brand-mark.svg?v=2"></head></html>');
+  mk(path.join(withHtmlIcon, 'public', 'brand-mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  assert.ok(router.projectLogo(withHtmlIcon)?.startsWith('data:image/svg+xml;base64,'));
+
+  const traversal = path.join(tmp, 'proj-traversal');
+  mk(path.join(tmp, 'outside.svg'), '<svg/>');
+  mk(path.join(traversal, 'index.html'), '<link rel="icon" href="../outside.svg">');
+  assert.equal(router.projectLogo(traversal), null);
+
   const huge = path.join(tmp, 'proj-huge-icon');
-  mk(path.join(huge, 'icon.png'), Buffer.alloc(70000, 1));
+  mk(path.join(huge, 'icon.png'), Buffer.alloc(60000, 1));
   assert.equal(router.projectLogo(huge), null);
 });
 

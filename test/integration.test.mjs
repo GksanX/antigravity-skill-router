@@ -1,0 +1,213 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawn, spawnSync} from 'node:child_process';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-router-int-'));
+const cfg = path.join(tmp, 'config');
+const env = {...process.env, GEMINI_HOME: tmp};
+
+const mk = (p, text) => {
+  fs.mkdirSync(path.dirname(p), {recursive: true});
+  if (text !== undefined) fs.writeFileSync(p, text);
+};
+
+// Seed personal skills, kits, and multiple projects (including large SVG logos so --report > 70 KB!)
+mk(path.join(cfg, 'skills', 'alpha-skill', 'SKILL.md'), '---\nname: alpha-skill\ndescription: Alpha.\n---\n');
+mk(path.join(cfg, 'skills', 'beta-skill', 'SKILL.md'), '---\nname: beta-skill\ndescription: Beta.\n---\n');
+mk(
+  path.join(cfg, 'skill-router', 'kits.json'),
+  JSON.stringify({
+    kits: [
+      {id: 'alpha', icon: '⚡', name: 'Alpha', skills: ['alpha-skill'], detect: {files: ['alpha.flag']}},
+      {id: 'beta', icon: '🧪', name: 'Beta', skills: ['beta-skill'], detect: {always: true}},
+    ],
+  }),
+);
+
+const bigSvg = `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${'x'.repeat(28000)} --></svg>`;
+const projects = [];
+for (let i = 1; i <= 4; i++) {
+  const dir = path.join(tmp, `project-${i}`);
+  mk(path.join(dir, 'readme.md'), `Project ${i}\n`);
+  if (i === 1) mk(path.join(dir, 'alpha.flag'), '1\n');
+  mk(path.join(dir, 'public', 'favicon.svg'), bigSvg);
+  mk(
+    path.join(cfg, 'projects', `p${i}.json`),
+    JSON.stringify({id: `p${i}`, name: `Project ${i}`, projectResources: {resources: [{folderUri: pathToFileURL(dir).href}]}}),
+  );
+  projects.push(dir);
+}
+
+test('CLI flushes >70 KB piped --report without truncation and validates flags', () => {
+  const rep = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), '--report'], {env, encoding: 'utf8'});
+  assert.equal(rep.status, 0, rep.stderr);
+  assert.ok(rep.stdout.length > 70000, `expected >70 KB output, got ${rep.stdout.length}`);
+  const parsed = JSON.parse(rep.stdout);
+  assert.equal(parsed.projects.length, 4);
+  assert.equal(parsed.totalPersonalSkills, 2);
+
+  const bad = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), '--unknown-flag'], {env, encoding: 'utf8'});
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /Unknown option/);
+
+  const ver = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), '--version'], {env, encoding: 'utf8'});
+  assert.equal(ver.status, 0);
+  const pluginMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin.json'), 'utf8'));
+  const pkgMeta = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(ver.stdout.trim(), pluginMeta.version);
+  assert.equal(pkgMeta.version, pluginMeta.version);
+
+  const syncRes = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), '--all', '--json'], {env, encoding: 'utf8'});
+  assert.equal(syncRes.status, 0);
+  const summary = JSON.parse(syncRes.stdout);
+  assert.equal(summary.projects.length, 4);
+});
+
+test('SessionStart hook syncs registered workspace, handles cwd fallback, and never fails on malformed stdin', () => {
+  // Reset project-2 first
+  spawnSync(process.execPath, [path.join(ROOT, 'bin', 'cli.mjs'), '--reset', projects[1]], {env});
+  assert.equal(fs.existsSync(path.join(projects[1], '.agents', 'skills.json')), false);
+
+  // Run hook with cwd fallback (empty workspacePaths)
+  const h1 = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hook.mjs')], {
+    env,
+    input: JSON.stringify({workspacePaths: [], cwd: projects[1]}),
+    encoding: 'utf8',
+  });
+  assert.equal(h1.status, 0);
+  assert.equal(h1.stdout, '{}');
+  assert.equal(fs.existsSync(path.join(projects[1], '.agents', 'skills.json')), true);
+
+  // Malformed stdin must still exit 0 and print "{}"
+  const h2 = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hook.mjs')], {
+    env,
+    input: '{not valid json',
+    encoding: 'utf8',
+  });
+  assert.equal(h2.status, 0);
+  assert.equal(h2.stdout, '{}');
+});
+
+test('MCP server handles initialize, tools, resources, pins, pause/resume, reset, and rejects unknown kits', async () => {
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'server.mjs')], {env, stdio: ['pipe', 'pipe', 'pipe']});
+  const pending = new Map();
+  let buf = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let idx;
+    while ((idx = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const resolve = pending.get(msg.id);
+      if (resolve) {
+        pending.delete(msg.id);
+        resolve(msg);
+      }
+    }
+  });
+  let nextId = 1;
+  const rpc = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => reject(new Error(`RPC timeout: ${method}`)), 5000);
+      pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+      child.stdin.write(JSON.stringify({jsonrpc: '2.0', id, method, params}) + '\n');
+    });
+
+  try {
+    const init = await rpc('initialize', {protocolVersion: '2025-06-18'});
+    assert.equal(init.result.serverInfo.name, 'skill-router');
+
+    const tools = await rpc('tools/list');
+    const names = tools.result.tools.map((t) => t.name);
+    for (const expected of ['skill_router', 'app_get_report', 'app_set_kit', 'app_reset_pins', 'app_set_ignored', 'app_rescan', 'app_reset_all']) {
+      assert.ok(names.includes(expected), `missing tool: ${expected}`);
+    }
+
+    const resList = await rpc('resources/list');
+    assert.equal(resList.result.resources[0].uri, 'ui://skill-router/app.html');
+    const resRead = await rpc('resources/read', {uri: 'ui://skill-router/app.html'});
+    assert.match(resRead.result.contents[0].text, /<!doctype html>/i);
+
+    // Invalid kit ID is rejected cleanly
+    const badKit = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'does-not-exist', value: 'on'}});
+    assert.equal(badKit.result.isError, true);
+
+    // Pin alpha ON in project-2
+    const pinned = await rpc('tools/call', {name: 'app_set_kit', arguments: {project: projects[1], kit: 'alpha', value: 'on'}});
+    assert.equal(pinned.result.structuredContent.projects.find((p) => p.path === projects[1]).kits.alpha.on, true);
+
+    // Reset pins on project-2
+    const unpinned = await rpc('tools/call', {name: 'app_reset_pins', arguments: {project: projects[1]}});
+    assert.equal(unpinned.result.structuredContent.projects.find((p) => p.path === projects[1]).kits.alpha.on, false);
+
+    // Pause and resume project-2
+    const paused = await rpc('tools/call', {name: 'app_set_ignored', arguments: {project: projects[1], ignored: true}});
+    assert.equal(paused.result.structuredContent.projects.find((p) => p.path === projects[1]).ignored, true);
+    assert.equal(fs.existsSync(path.join(projects[1], '.agents', 'skills.json')), false);
+
+    const resumed = await rpc('tools/call', {name: 'app_set_ignored', arguments: {project: projects[1], ignored: false}});
+    assert.equal(resumed.result.structuredContent.projects.find((p) => p.path === projects[1]).ignored, false);
+    assert.equal(fs.existsSync(path.join(projects[1], '.agents', 'skills.json')), true);
+
+    // Reset all Projects back to defaults
+    const resetAll = await rpc('tools/call', {name: 'app_reset_all', arguments: {clearOverrides: true}});
+    assert.equal(resetAll.result.structuredContent.note.code, 'restored');
+    for (const dir of projects) {
+      assert.equal(fs.existsSync(path.join(dir, '.agents', 'skills.json')), false);
+    }
+  } finally {
+    child.stdin.end();
+    child.kill();
+  }
+});
+
+test('i18n has 100% key and placeholder parity across all 12 locales with zero unused keys', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'app', 'i18n.ts'), 'utf8');
+  // Strip TypeScript annotations so this check runs on every Node >= 18 without dev deps
+  const js = src
+    .replace(/^export type Dict = .*$/m, '')
+    .replace(/:\s*Dict\b/g, '')
+    .replace(/:\s*Record<string,\s*Dict>/g, '')
+    .replace(/\(tag:\s*string \| undefined\):\s*string/g, '(tag)')
+    .replace(/^export const LOCALES/m, 'const LOCALES')
+    .replace(/^export function resolveLocale/m, 'function resolveLocale');
+  const {LOCALES, resolveLocale} = new Function(`${js}\nreturn {LOCALES, resolveLocale};`)();
+
+  const expectedLocales = ['en', 'vi', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'fr', 'de', 'pt-BR', 'ru', 'id'];
+  assert.deepEqual(Object.keys(LOCALES), expectedLocales);
+  assert.equal(resolveLocale('vi-VN'), 'vi');
+  assert.equal(resolveLocale('zh-Hant-HK'), 'zh-TW');
+  assert.equal(resolveLocale('zh-Hans-CN'), 'zh-CN');
+  assert.equal(resolveLocale('pt_PT'), 'pt-BR');
+  assert.equal(resolveLocale('unknown-XX'), 'en');
+
+  const enKeys = Object.keys(LOCALES.en).sort();
+  const placeholders = (str) => [...String(str).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+
+  for (const loc of expectedLocales) {
+    const keys = Object.keys(LOCALES[loc]).sort();
+    assert.deepEqual(keys, enKeys, `key mismatch in locale ${loc}`);
+    for (const k of enKeys) {
+      assert.equal(typeof LOCALES[loc][k], 'string');
+      assert.ok(LOCALES[loc][k].trim().length > 0, `empty translation ${loc}.${k}`);
+      assert.deepEqual(placeholders(LOCALES[loc][k]), placeholders(LOCALES.en[k]), `placeholder mismatch in ${loc}.${k}`);
+    }
+  }
+
+  // Every key in `en` must be referenced in app/app.ts (directly or via dynamic prefixes)
+  const appTs = fs.readFileSync(path.join(ROOT, 'app', 'app.ts'), 'utf8');
+  const dynamicAllowed = new Set(['w_project_missing', 'n_kits_file_error', 'n_kits_missing_skills', 'n_projects_missing', 'why_personal', 'why_missing']);
+  const unused = enKeys.filter((k) => !dynamicAllowed.has(k) && !appTs.includes(`'${k}'`));
+  assert.deepEqual(unused, [], `unused i18n keys: ${unused.join(', ')}`);
+});
+
+test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));

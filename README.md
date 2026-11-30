@@ -7,12 +7,12 @@ Every personal Skill you install adds description text to the agent's context in
 ## Features
 
 - **Works out of the box**: Every personal Skill in `~/.gemini/config/skills/` is immediately toggleable per Project, even before creating `kits.json`.
-- **Smart Kits (`kits.json`)**: Group related personal Skills into Kits with declarative auto-detection rules (`files`, `dependencies`, `nameKeywords`, `pathKeywords`, `withKits`, `always`).
-- **Manual pins**: Flip any switch on or off per Project; manual choices always win over auto-detection and take effect in the next new conversation (no Antigravity restart needed).
-- **Panel** in the sidebar, the side pane `+` menu, or by asking the agent to open Skill Router. Light and dark themes; 12 languages (English, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil), Русский, Bahasa Indonesia).
+- **Smart Kits (`kits.json`)**: Group related personal Skills into Kits with declarative auto-detection rules (`files` up to 3 levels deep, multi-ecosystem `dependencies` across npm/Python/Rust/Go/PHP, `nameKeywords`, `pathKeywords`, `topLevelKeywords`, `notKeywords`, order-independent `withKits`, `always`).
+- **Manual pins & per-Project controls**: Flip any switch on or off per Project, inspect individual Skills inside any Kit, reset manual pins, or pause/resume routing on any Project (no Antigravity restart needed — applies from the next new conversation).
+- **Interactive Panel** in the sidebar, the side pane `+` menu, or by asking the agent to open Skill Router. Auto-detects Project app icons/favicons, shows active Skill counts, supports search filtering, light/dark themes, and 12 languages (English, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil), Русский, Bahasa Indonesia).
 - **Honest Plugin status**: Displays your installed Antigravity Plugins (with their real logos and ON/OFF state) as a read-only reference — never conflicting with Settings.
 - **Auto sync** when a conversation starts in a Project (`SessionStart` hook).
-- **Safe writes**: atomic, only when content changes, preserves custom `entries`/`inherits`/`exclude`, and adds `.agents/skills.json` to `.git/info/exclude`.
+- **Safe writes & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json` (cleaning up deleted Skills while preserving custom `entries`/`inherits`/`exclude`), adds `.agents/skills.json` to `.git/info/exclude` (including git worktrees), and restores stock Antigravity defaults in one click or one CLI command.
 - Zero runtime dependencies. Linux, macOS and Windows. Node.js 18 or newer.
 
 ## Install
@@ -33,7 +33,7 @@ Create `~/.gemini/config/skill-router/kits.json` to group personal Skills into a
 
 1. Skill Router reads your registered Antigravity Projects, your personal Skills in `~/.gemini/config/skills/`, and optional Kits in `~/.gemini/config/skill-router/kits.json`.
 2. For each Project, it writes `<project>/.agents/skills.json` with an `exclude` list hiding only the personal Skills that Project does not need (or removes `.agents/skills.json` if nothing is excluded).
-3. Your manual choices are stored in `~/.gemini/config/skill-router/overrides.json`.
+3. Your manual pins live in `~/.gemini/config/skill-router/overrides.json`, and managed exclude tracking lives in `~/.gemini/config/skill-router/state.json`.
 4. Global `~/.gemini/config/skills.json` and `~/.gemini/config/config.json` are **never modified**.
 
 ## Limits
@@ -41,13 +41,15 @@ Create `~/.gemini/config/skill-router/kits.json` to group personal Skills into a
 - Changes apply from the next new conversation (no Antigravity restart needed).
 - Conversations outside a Project ("Not in Project") do not read `.agents/skills.json`, so all personal Skills load there.
 - Marketplace Plugins (Skills + MCP + Rules + Hooks) are global in Antigravity and stay managed in Settings → Customizations → Plugins.
-- Opt a Project out with an empty `<project>/.agents/.skills-router-ignore`.
+- Pause routing on any Project from the panel (or create an empty `<project>/.agents/.skills-router-ignore`).
 
 ## Command line
 
 ```bash
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --all --dry-run
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --all
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --report
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --reset --all --clear-overrides
 ```
 
 ## Develop
@@ -55,19 +57,20 @@ node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --report
 ```bash
 npm install
 npm run build      # bundles app/ into dist/app.html
+npm run typecheck  # tsc --noEmit
 npm test
 npm run validate   # agy plugin validate . --strict
 ```
 
 ## Uninstall & Restore Defaults
 
-Run `--reset --all` first to remove Skill Router's managed excludes from every Project (any custom `entries`, `inherits`, or `exclude` rules you wrote are preserved):
+Click **Restore Antigravity defaults** in Overview, or run `--reset --all` from the CLI to remove Skill Router's managed excludes from every Project (any custom `entries`, `inherits`, or `exclude` rules you wrote are preserved):
 
 ```bash
-node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --reset --all
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --reset --all --clear-overrides
 ```
 
-Then remove the Plugin folder (`~/.gemini/config/plugins/skill-router`) and optionally `~/.gemini/config/skill-router/`. Your personal Skills in `~/.gemini/config/skills/` are never moved or deleted.
+Then disable or remove the Plugin folder (`~/.gemini/config/plugins/skill-router`) and optionally `~/.gemini/config/skill-router/`. Your personal Skills in `~/.gemini/config/skills/` are never moved or deleted.
 
 ## License
 

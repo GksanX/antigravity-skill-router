@@ -13,7 +13,7 @@ File: `~/.gemini/config/skill-router/kits.json`
       "skills": ["jupyter-notebooks", "pandas-analysis"],
       "detect": {
         "files": ["*.ipynb", "notebooks/*.ipynb"],
-        "dependencies": ["pandas"],
+        "dependencies": ["pandas", "scikit-learn"],
         "nameKeywords": ["data"]
       }
     }
@@ -26,7 +26,7 @@ File: `~/.gemini/config/skill-router/kits.json`
 | Field | Required | Meaning |
 | :--- | :--- | :--- |
 | `id` | yes | Letters, digits, `-` or `_`. Unique. |
-| `skills` | yes | Personal Skill folder names in `~/.gemini/config/skills/`. |
+| `skills` | yes | Personal Skill folder names in `~/.gemini/config/skills/`. Missing Skill names are flagged in the panel and never written to `exclude`. |
 | `name`, `description` | no | A string, or a map of locale to string (`en`, `vi`, `zh-CN`, `ja`, …). |
 | `icon` | no | One emoji. Default 🧩. |
 | `detect` | no | Rules below. The Kit turns on automatically when any rule matches. |
@@ -38,12 +38,12 @@ Any personal Skill in `~/.gemini/config/skills/` that is not listed in any Kit a
 | Rule | Matches when |
 | :--- | :--- |
 | `always: true` | Always on. |
-| `files` | A top-level file or folder matches a glob (`*.ipynb`), or one level down (`notebooks/*.ipynb`, `*/production.json`). Nested `.git` repos are skipped. |
-| `dependencies` | A matching dependency is listed in `package.json`, `pyproject.toml`, `requirements.txt`, `Cargo.toml`, `go.mod`, or `composer.json` (root or standard subdirs). Globs allowed (`@remotion/*`, `django*`). |
+| `files` | A relative path glob up to 3 segments deep (`*.ipynb`, `*/production.json`, `packages/*/vite.config.*`). Nested `.git` repos and build/vendor folders (`node_modules`, `dist`, `.venv`, `target`) are skipped. |
+| `dependencies` | A matching dependency (case-insensitive, globs allowed such as `@remotion/*` or `django*`) is listed in `package.json`, `pyproject.toml` (PEP 621 incl. extras, Poetry, uv dependency-groups), `requirements.txt`, `Cargo.toml` (including `[dependencies.<crate>]`), `go.mod`, or `composer.json` across root, standard frontend/backend subdirs, and `packages/*` / `apps/*`. |
 | `nameKeywords` | The Project folder name contains the keyword. |
 | `pathKeywords` | The full Project path contains the keyword. |
 | `topLevelKeywords` | A top-level file or folder name contains the keyword. |
 | `notKeywords` | Phrases removed before keyword matching, to avoid false hits. |
-| `withKits` | Another Kit (listed earlier in the file) is on. |
+| `withKits` | Another Kit (in any order in `kits.json`) is active for the Project. |
 
-Keyword matching ignores case and diacritics (`Pháp` matches `phap`).
+Keyword matching ignores case and diacritics (`Pháp` matches `phap`). Empty keywords are ignored.
