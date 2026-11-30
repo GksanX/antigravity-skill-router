@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// Command-line entry: sync Projects, revert changes, or print the panel report.
-//   node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-run] [--json] [--report]
+// Command-line entry: sync Projects, revert changes, check/apply updates, or print the panel report.
+//   node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-run] [--json] [--report] [--check-update] [--update]
 import path from 'node:path';
 import {VERSION, buildReport, discoverProjects, runReset, runSync} from '../lib/router.mjs';
+import {applyUpdate, checkForUpdate} from '../lib/updater.mjs';
 
 const KNOWN_FLAGS = new Set([
-  '-h', '--help', '-v', '--version', '--all', '--reset', '--clear-overrides', '--dry-run', '--json', '--report',
+  '-h', '--help', '-v', '--version', '--all', '--reset', '--clear-overrides',
+  '--dry-run', '--json', '--report', '--check-update', '--update',
 ]);
 
 function main() {
@@ -21,7 +23,7 @@ function main() {
   if (flag('-h') || flag('--help')) {
     process.stdout.write(`Skill Router v${VERSION}
 
-Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-run] [--json] [--report]
+Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-run] [--json] [--report] [--check-update] [--update]
 
   paths              Project directories to target (default: current directory)
   --all              Target every registered Antigravity Project
@@ -30,6 +32,8 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
   --dry-run          Show what would change without writing files
   --json             Print the summary as JSON
   --report           Print the full panel report as JSON
+  --check-update     Check whether a newer version of Skill Router is available
+  --update           Apply a safe fast-forward Git update (git pull --ff-only)
   --version          Print the Skill Router version
 `);
     return;
@@ -37,6 +41,30 @@ Usage: node bin/cli.mjs [paths...] [--all] [--reset] [--clear-overrides] [--dry-
 
   if (flag('-v') || flag('--version')) {
     process.stdout.write(`${VERSION}\n`);
+    return;
+  }
+
+  if (flag('--check-update')) {
+    const info = checkForUpdate();
+    if (flag('--json')) process.stdout.write(JSON.stringify(info, null, 2) + '\n');
+    else process.stdout.write(`${info.status} (current v${info.currentVersion}${info.latestVersion && info.latestVersion !== info.currentVersion ? `, latest v${info.latestVersion}` : ''}${info.error ? `: ${info.error}` : ''})\n`);
+    if (info.status === 'error') process.exitCode = 1;
+    return;
+  }
+
+  if (flag('--update')) {
+    try {
+      const res = applyUpdate();
+      if (flag('--json')) process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+      else if (res.status === 'updated') {
+        process.stdout.write(`Updated Skill Router: v${res.oldVersion} -> v${res.newVersion} (${res.oldSha}..${res.newSha}). Reload the Plugin in Antigravity Customizations.\n`);
+      } else {
+        process.stdout.write(`Already up to date (v${res.newVersion}).\n`);
+      }
+    } catch (e) {
+      process.stderr.write(`Update failed: ${e?.message || e}\n`);
+      process.exitCode = 1;
+    }
     return;
   }
 

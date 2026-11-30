@@ -1,10 +1,11 @@
 {
   "name": "skill-router",
   "displayName": "Skill Router",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Route personal Skills and globally-enabled Plugins per Antigravity Project via native .agents/skills.json and .agents/plugins.json — with zero conflict with global Settings.",
   "logo": "assets/logo.svg",
   "author": {"name": "GksanX", "url": "https://github.com/GksanX"},
+  "repository": "https://github.com/GksanX/skill-router",
   "suggestedPrompts": [
     "Open Skill Router",
     "Which Skills does this Project load, and why?",

@@ -24,6 +24,8 @@ The CLI is [bin/cli.mjs](../../bin/cli.mjs) in this Plugin. Run it with Node 18 
 ```bash
 node <plugin>/bin/cli.mjs <project-path> --dry-run        # preview one Project
 node <plugin>/bin/cli.mjs --all                           # sync every registered Project
+node <plugin>/bin/cli.mjs --check-update                  # check if a newer version is available
+node <plugin>/bin/cli.mjs --update                        # fast-forward Git install (git pull --ff-only)
 node <plugin>/bin/cli.mjs --reset --all --clear-overrides # cleanly revert all Projects to Antigravity defaults
 node <plugin>/bin/cli.mjs --report                        # JSON report the panel uses
 ```

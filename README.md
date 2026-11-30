@@ -14,7 +14,7 @@ Every Skill or Plugin loaded into a conversation adds instructions and tool sche
   - Shows active Skill counts, expandable Skill chips per Kit, search filtering, built-in **Project Rule viewer** (`AGENTS.md`, `.agents/rules/*.md`), and built-in **`kits.json` JSON editor** (works in both Global Sidebar and Side Pane!).
   - Light/dark themes and 12 languages (English, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português (Brasil), Русский, Bahasa Indonesia).
 - **Auto sync** when a conversation starts in a Project (`SessionStart` hook).
-- **Safe writes & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json` (cleaning up deleted Skills/Plugins while preserving custom `entries`/`inherits`/`exclude`), adds `.agents/skills.json` and `.agents/plugins.json` to `.git/info/exclude` (including git worktrees), and restores stock Antigravity defaults in one click or one CLI command.
+- **Safe writes, on-demand updates & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json` (cleaning up deleted Skills/Plugins while preserving custom `entries`/`inherits`/`exclude`), adds `.agents/skills.json` and `.agents/plugins.json` to `.git/info/exclude` (including git worktrees), includes an on-demand **Check for updates / Update** button (`git pull --ff-only`, no background network calls), and restores stock Antigravity defaults in one click or one CLI command.
 - Zero runtime dependencies. Linux, macOS and Windows. Node.js 18 or newer.
 
 ## Install
@@ -51,6 +51,8 @@ Click **⚙ kits.json** in the panel (or edit `~/.gemini/config/skill-router/kit
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --all --dry-run
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --all
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --report
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --check-update
+node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --update
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --reset --all --clear-overrides
 ```
 

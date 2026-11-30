@@ -46,9 +46,15 @@ type OpenedFile = {
   path: string; name: string; editable: boolean; exists: boolean;
   size: number; truncated: boolean; content: string;
 };
+type UpdateInfo = {
+  status: 'up_to_date' | 'update_available' | 'updated' | 'blocked' | 'local_only' | 'no_upstream' | 'non_git' | 'no_git' | 'manual_update' | 'error';
+  currentVersion?: string; latestVersion?: string; oldVersion?: string; newVersion?: string;
+  branch?: string; behind?: number; ahead?: number; dirty?: boolean;
+  commits?: string[]; repoUrl?: string | null; error?: string; canApply?: boolean; needsReload?: boolean;
+};
 type View = {kind: 'overview'} | {kind: 'outside'} | {kind: 'project'; path: string};
 
-const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.4.0';
+const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.5.0';
 const app = new App({name: 'Skill Router', version: APP_VERSION}, {});
 
 let report: Report | null = null;
@@ -65,6 +71,8 @@ let kitQuery = '';
 let modalFile: OpenedFile | null = null;
 let modalError = '';
 let canOpenAuxPane = false;
+let updateInfo: UpdateInfo | null = null;
+let updateBusy: 'check' | 'apply' | null = null;
 const expandedKits = new Set<string>();
 
 // ---------- i18n ----------
@@ -337,6 +345,60 @@ function restoreFooter(): string {
   </div>`;
 }
 
+function updateCard(): string {
+  const ver = report?.version || APP_VERSION;
+  let statusClass = 'muted';
+  let statusLine = t('update_idle');
+  if (updateInfo) {
+    const u = updateInfo;
+    if (u.status === 'up_to_date') {
+      statusClass = 'upd-ok';
+      statusLine = t('upd_up_to_date', {version: u.currentVersion || ver});
+    } else if (u.status === 'update_available') {
+      statusClass = 'upd-ok';
+      statusLine = t('upd_available', {latest: u.latestVersion || ver, n: u.behind ?? 1});
+    } else if (u.status === 'updated') {
+      statusClass = 'upd-ok';
+      statusLine = t('upd_updated', {old: u.oldVersion || ver, next: u.newVersion || ver});
+    } else if (u.status === 'blocked') {
+      statusClass = 'upd-warn';
+      statusLine = t('upd_blocked', {n: u.behind ?? 1});
+    } else if (u.status === 'local_only') {
+      statusLine = t('upd_local_only');
+    } else if (u.status === 'no_upstream') {
+      statusLine = t('upd_no_upstream', {branch: u.branch || 'HEAD'});
+    } else if (u.status === 'non_git') {
+      statusLine = t('upd_non_git');
+    } else if (u.status === 'no_git') {
+      statusClass = 'upd-warn';
+      statusLine = t('upd_no_git');
+    } else if (u.status === 'manual_update') {
+      statusClass = 'upd-ok';
+      statusLine = t('upd_manual', {latest: u.latestVersion || ver});
+    } else {
+      statusClass = 'upd-warn';
+      statusLine = t('upd_error', {error: u.error || t('error')});
+    }
+  }
+  const commits = updateInfo?.commits?.length
+    ? `<ul class="commit-list">${updateInfo.commits.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`
+    : '';
+  const applyBtn = updateInfo?.canApply
+    ? `<button type="button" class="btn primary" id="btn-apply-update" data-act="apply-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'apply' ? 'updating_now' : 'update_now'))}</button>`
+    : '';
+  return `<div class="card restore-card" id="update-card">
+    <div class="restore-copy">
+      <strong class="small">${esc(t('update_title', {version: ver}))}</strong>
+      <span class="small ${statusClass}">${esc(statusLine)}</span>
+      ${commits}
+    </div>
+    <div class="restore-actions">
+      ${applyBtn}
+      <button type="button" class="btn subtle" id="btn-check-update" data-act="check-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'check' ? 'checking_update' : 'check_update'))}</button>
+    </div>
+  </div>`;
+}
+
 function renderOverview(): string {
   const kitGroupCount = report!.kits.filter((k) => k.kind === 'kit').length;
   const notices = (report?.notices ?? []).map((n) => `<div class="alert" role="status"><span>⚠ ${esc(msgText(n))}</span></div>`).join('');
@@ -361,6 +423,7 @@ function renderOverview(): string {
     ${notices}${emptyNote}
     <div id="overview-grid">${renderProjectCards()}</div>
     ${pluginsBlock(null)}
+    ${updateCard()}
     ${restoreFooter()}`;
 }
 
@@ -821,6 +884,37 @@ async function saveKitsFromModal() {
   }
 }
 
+async function checkUpdates() {
+  if (updateBusy || busy) return;
+  updateBusy = 'check';
+  render();
+  try {
+    const res = await callRaw<{update?: UpdateInfo}>('app_check_update', {});
+    if (res?.update) updateInfo = res.update;
+  } finally {
+    updateBusy = null;
+    render();
+  }
+}
+
+async function runApplyUpdate() {
+  if (updateBusy || busy) return;
+  updateBusy = 'apply';
+  render();
+  try {
+    const res = await callRaw<{update?: UpdateInfo}>('app_apply_update', {});
+    if (res?.update) {
+      updateInfo = res.update;
+      if (res.update.status === 'updated') {
+        toast(t('upd_updated', {old: res.update.oldVersion || APP_VERSION, next: res.update.newVersion || APP_VERSION}));
+      }
+    }
+  } finally {
+    updateBusy = null;
+    render();
+  }
+}
+
 function closeModal() {
   if (!modalFile) return;
   modalFile = null;
@@ -858,6 +952,8 @@ document.addEventListener('click', (e) => {
   else if (act === 'resume' && current) void setIgnored(current, false);
   else if (act === 'rescan' && current) void rescan(current);
   else if (act === 'rescan-all') void rescan();
+  else if (act === 'check-update') void checkUpdates();
+  else if (act === 'apply-update') void runApplyUpdate();
   else if (act === 'open' && el.dataset.path) void openFile(el.dataset.path);
   else if (act === 'open-ide' && el.dataset.path) void openInIdeTab(el.dataset.path);
   else if (act === 'copy-path' && el.dataset.path) {

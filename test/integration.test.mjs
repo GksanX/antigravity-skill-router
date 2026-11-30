@@ -137,10 +137,16 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
     const names = tools.result.tools.map((t) => t.name);
     for (const expected of [
       'skill_router', 'app_get_report', 'app_set_kit', 'app_reset_pins',
-      'app_set_ignored', 'app_rescan', 'app_reset_all', 'app_read_file', 'app_save_kits',
+      'app_set_ignored', 'app_rescan', 'app_reset_all', 'app_read_file',
+      'app_save_kits', 'app_check_update', 'app_apply_update',
     ]) {
       assert.ok(names.includes(expected), `missing tool: ${expected}`);
     }
+
+    // Check update tool runs cleanly and returns structured status without throwing
+    const updCheck = await rpc('tools/call', {name: 'app_check_update', arguments: {}});
+    assert.ok(!updCheck.result.isError);
+    assert.ok(typeof updCheck.result.structuredContent.update.status === 'string');
 
     const resList = await rpc('resources/list');
     assert.equal(resList.result.resources[0].uri, 'ui://skill-router/app.html');

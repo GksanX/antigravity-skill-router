@@ -23,6 +23,7 @@ import {
   setOverride,
   setProjectIgnored,
 } from '../lib/router.mjs';
+import {applyUpdate, checkForUpdate} from '../lib/updater.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_HTML = process.env.SKILL_ROUTER_APP_HTML || path.join(HERE, '..', 'dist', 'app.html');
@@ -120,6 +121,18 @@ const TOOLS = [
       required: ['content'],
       properties: {content: {type: 'string'}},
     },
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_check_update',
+    description: 'Panel only: check whether a newer Skill Router version is available (on-demand only).',
+    inputSchema: {type: 'object', properties: {}},
+    _meta: APP_ONLY,
+  },
+  {
+    name: 'app_apply_update',
+    description: 'Panel only: apply a safe fast-forward Git update (`git pull --ff-only`).',
+    inputSchema: {type: 'object', properties: {}},
     _meta: APP_ONLY,
   },
 ];
@@ -224,6 +237,20 @@ function callTool(name, args = {}) {
     const s = runSync(targets);
     const changed = s.projects.filter((p) => !['UNCHANGED', 'CLEAN_NONE'].includes(p.status)).length;
     return result(buildReport(), {code: 'kits_saved', count: targets.length, changed});
+  }
+  if (name === 'app_check_update') {
+    const update = checkForUpdate();
+    return {
+      content: [{type: 'text', text: `Update status: ${update.status} (v${update.currentVersion})`}],
+      structuredContent: {update},
+    };
+  }
+  if (name === 'app_apply_update') {
+    const update = applyUpdate();
+    return {
+      content: [{type: 'text', text: `Updated: v${update.oldVersion} -> v${update.newVersion}`}],
+      structuredContent: {update},
+    };
   }
   throw new Error(`Unknown tool: ${name}`);
 }
