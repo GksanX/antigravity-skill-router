@@ -494,8 +494,13 @@ function updateStatusParts() {
   const applyBtn = updateInfo?.canApply
     ? `<button type="button" class="btn primary" id="btn-apply-update-modal" data-act="apply-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'apply' ? 'updating_now' : 'update_now'))}</button>`
     : '';
-  const ghBtn = repoUrl
-    ? `<button type="button" class="btn subtle" data-act="open-github" data-url="${esc(repoUrl)}">${esc(t('open_github'))}</button>`
+  const releaseUrl = repoUrl
+    ? (updateInfo?.status === 'manual_update' || updateInfo?.status === 'non_git'
+        ? `${repoUrl.replace(/\/+$/, '')}/releases`
+        : repoUrl)
+    : null;
+  const ghBtn = releaseUrl
+    ? `<button type="button" class="btn subtle" data-act="open-github" data-url="${esc(releaseUrl)}">${esc(t('open_github'))}</button>`
     : '';
   const checkBtn = `<button type="button" class="btn subtle" id="btn-check-update-modal" data-act="check-update" ${updateBusy || busy ? 'disabled' : ''}>${esc(t(updateBusy === 'check' ? 'checking_update' : 'check_update'))}</button>`;
   return {ver, statusClass, statusLine, commits, applyBtn, ghBtn, checkBtn};

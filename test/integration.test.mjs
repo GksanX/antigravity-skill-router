@@ -9,7 +9,12 @@ import {fileURLToPath, pathToFileURL} from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-router-int-'));
 const cfg = path.join(tmp, 'config');
-const env = {...process.env, GEMINI_HOME: tmp};
+const env = {
+  ...process.env,
+  GEMINI_HOME: tmp,
+  SKILL_ROUTER_PLUGIN_ROOT: path.join(cfg, 'plugins', 'skill-router'),
+  SKILL_ROUTER_OFFLINE: '1',
+};
 
 const mk = (p, text) => {
   fs.mkdirSync(path.dirname(p), {recursive: true});

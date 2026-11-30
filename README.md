@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/logo.png" alt="Skill Router" width="56" height="56" />
+</p>
+
 # Skill Router
 
 An [Antigravity](https://antigravity.google) Plugin that routes your **personal Skills** (`~/.gemini/config/skills/`) and **globally-enabled Plugins** (`~/.gemini/config/plugins/`) per Project via native `<project>/.agents/skills.json` and `<project>/.agents/plugins.json` — without touching global Antigravity settings.
@@ -19,13 +23,41 @@ Every Skill or Plugin loaded into a conversation adds instructions and tool sche
 
 ## Install
 
+**Prerequisites:** Node.js 18+ on your system `PATH` (Git is optional — needed only for cloning and 1-click updates).
+
+### Linux & macOS
+
 ```bash
 git clone https://github.com/GksanX/antigravity-skill-router ~/.gemini/config/plugins/skill-router
 ```
 
-On Windows (PowerShell): `git clone https://github.com/GksanX/antigravity-skill-router "$HOME\.gemini\config\plugins\skill-router"`.
+### Windows
 
-Open **Skill Router** from the sidebar and press **Sync all**.
+**PowerShell:**
+
+```powershell
+git clone https://github.com/GksanX/antigravity-skill-router "$HOME\.gemini\config\plugins\skill-router"
+```
+
+**Command Prompt (CMD):**
+
+```cmd
+git clone https://github.com/GksanX/antigravity-skill-router "%USERPROFILE%\.gemini\config\plugins\skill-router"
+```
+
+### Without Git (ZIP)
+
+Download and extract the latest release into `~/.gemini/config/plugins/skill-router` (or `%USERPROFILE%\.gemini\config\plugins\skill-router` on Windows) so `plugin.json` sits directly inside that folder. The panel still checks GitHub for newer releases and links to GitHub Releases.
+
+### After installing
+
+1. Reload Plugins in Antigravity (**Settings → Customizations → Plugins**) or restart Antigravity, and verify **Skill Router** is enabled.
+2. Open **Skill Router** from the sidebar and press **Sync all**.
+
+> **Platform notes**
+> - **macOS / Linux (`nvm`, `fnm`, `volta`)**: GUI apps launched from Finder/Dock/app launcher may not inherit interactive shell `PATH`. Install Node.js via Homebrew/system package (or symlink `node` into `/usr/local/bin` or `/opt/homebrew/bin`) if the panel or hook fails to start.
+> - **Windows**: Install Node.js LTS and Git for Windows with PATH enabled, then restart Antigravity. Always quote paths containing `$HOME` / `%USERPROFILE%` in case your username has spaces.
+> - **Custom config dir**: If `GEMINI_HOME` is set, clone into `$GEMINI_HOME/config/plugins/skill-router` instead.
 
 ## Personal Kits & Plugin Rules (`kits.json`)
 
@@ -46,6 +78,8 @@ Click **⚙ kits.json** in the panel (or edit `~/.gemini/config/skill-router/kit
 - Pause routing on any Project from the panel (or create an empty `<project>/.agents/.skills-router-ignore`).
 
 ## Command line
+
+Linux / macOS (on Windows PowerShell, replace `~/.gemini/config/plugins/skill-router/bin/cli.mjs` with `"$HOME\.gemini\config\plugins\skill-router\bin\cli.mjs"`):
 
 ```bash
 node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --all --dry-run
@@ -75,6 +109,10 @@ node ~/.gemini/config/plugins/skill-router/bin/cli.mjs --reset --all --clear-ove
 ```
 
 Then disable or remove the Plugin folder (`~/.gemini/config/plugins/skill-router`) and optionally `~/.gemini/config/skill-router/`. Your personal Skills in `~/.gemini/config/skills/` and Plugins in `~/.gemini/config/plugins/` are never moved or deleted.
+
+## Contributing & Security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [SECURITY.md](SECURITY.md) to report security issues privately.
 
 ## License
 

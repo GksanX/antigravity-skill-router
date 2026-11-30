@@ -1,3 +1,14 @@
 node_modules/
 *.log
+logs/
 .DS_Store
+Thumbs.db
+desktop.ini
+.env
+.env.*
+.agents/
+.gemini/
+.claude/
+.cursor/
+transcript*.jsonl
+*.tmp.*

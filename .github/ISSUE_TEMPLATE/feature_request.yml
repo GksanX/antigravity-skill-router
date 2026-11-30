@@ -1,0 +1,25 @@
+name: Feature request
+description: Propose a focused improvement before writing code.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What workflow or gap does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Keep it concise and note any impact on kits.json, UI, or CLI.
+    validations:
+      required: true
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: Design fit
+      options:
+        - label: Does not require runtime dependencies or modifying global Antigravity config
+          required: true

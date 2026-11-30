@@ -15,6 +15,7 @@ import {
   isRegistered,
   listInstalledPlugins,
   loadKits,
+  pathKey,
   personalSkills,
   pluginLogoOrigins,
   readAllowedFile,
@@ -220,7 +221,11 @@ function validateTargetItem(itemId, value, allKits) {
 async function callTool(name, args = {}) {
   if (name === 'skill_router' || name === 'app_get_report') {
     const report = buildReport();
-    if (args.project) report.focus = path.resolve(String(args.project));
+    if (args.project) {
+      const targetKey = pathKey(String(args.project));
+      const matched = report.projects.find((p) => pathKey(p.path) === targetKey);
+      report.focus = matched ? matched.path : path.resolve(String(args.project));
+    }
     return result(report);
   }
   if (name === 'app_set_kit') {
@@ -278,14 +283,17 @@ async function callTool(name, args = {}) {
     return result(buildReport(), {code: 'kits_saved', count: targets.length, changed});
   }
   if (name === 'app_check_update') {
-    const update = await checkForUpdate();
+    const pluginRoot = process.env.SKILL_ROUTER_PLUGIN_ROOT || undefined;
+    const allowNetwork = process.env.SKILL_ROUTER_OFFLINE !== '1';
+    const update = await checkForUpdate({pluginRoot, allowNetwork});
     return {
       content: [{type: 'text', text: `Update status: ${update.status} (v${update.currentVersion})`}],
       structuredContent: {update},
     };
   }
   if (name === 'app_apply_update') {
-    const update = await applyUpdate();
+    const pluginRoot = process.env.SKILL_ROUTER_PLUGIN_ROOT || undefined;
+    const update = await applyUpdate({pluginRoot});
     const msg = update.status === 'updated'
       ? `Updated: v${update.oldVersion} -> v${update.newVersion}`
       : `Already up to date (v${update.newVersion})`;

@@ -223,9 +223,31 @@ test('runReset & setProjectIgnored cleanly revert excludes and support git workt
   mk(path.join(projWt, '.git'), `gitdir: ${wtGit}\n`);
   mk(path.join(projWt, 'hello.txt'), 'wt\n');
 
-  router.runSync([projOnlyManaged, projWt, projPlain]);
+  // Forged .git gitdir pointing to a non-git directory & symlinked info/exclude must NOT be written
+  const outsideDir = path.join(tmp, 'not-a-git-dir');
+  fs.mkdirSync(outsideDir, {recursive: true});
+  const projForgedGit = path.join(tmp, 'proj-forged-git');
+  mk(path.join(projForgedGit, '.git'), `gitdir: ${outsideDir}\n`);
+  mk(path.join(projForgedGit, 'hello.txt'), 'forged\n');
+
+  const outsideTarget = path.join(tmp, 'outside-exclude.txt');
+  fs.writeFileSync(outsideTarget, 'untouched\n');
+  const projSymlinkGit = path.join(tmp, 'proj-symlink-git');
+  mk(path.join(projSymlinkGit, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  fs.mkdirSync(path.join(projSymlinkGit, '.git', 'info'), {recursive: true});
+  let linkedExclude = false;
+  try {
+    fs.symlinkSync(outsideTarget, path.join(projSymlinkGit, '.git', 'info', 'exclude'));
+    linkedExclude = true;
+  } catch { /* skip on platforms without symlink permission */ }
+
+  router.runSync([projOnlyManaged, projWt, projPlain, projForgedGit, projSymlinkGit]);
   assert.ok(fs.readFileSync(path.join(projOnlyManaged, '.git', 'info', 'exclude'), 'utf8').includes('.agents/skills.json'));
   assert.ok(fs.readFileSync(path.join(commonGit, 'info', 'exclude'), 'utf8').includes('.agents/skills.json'));
+  assert.equal(fs.existsSync(path.join(outsideDir, 'info', 'exclude')), false);
+  if (linkedExclude) {
+    assert.equal(fs.readFileSync(outsideTarget, 'utf8'), 'untouched\n');
+  }
 
   // Pause routing must reset excludes immediately and create ignore marker
   router.setProjectIgnored(projOnlyManaged, true);
