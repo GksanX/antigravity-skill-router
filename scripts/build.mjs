@@ -17,7 +17,7 @@ const out = await esbuild.build({
   entryPoints: [path.join(root, 'app', 'app.ts')],
   bundle: true,
   format: 'esm',
-  target: 'es2022',
+  target: 'es2023',
   minify: true,
   legalComments: 'none',
   write: false,

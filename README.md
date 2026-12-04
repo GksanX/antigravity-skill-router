@@ -69,7 +69,7 @@ Click **⚙ kits.json** in the panel (or edit `~/.gemini/config/skill-router/kit
 ## How it works
 
 1. Skill Router reads your registered Antigravity Projects, your personal & shared Skills (`~/.gemini/config/skills/`, read-only `~/.gemini/config/skills.json` `entries`/`inherits`, `~/.agents/skills/`, plus optional `skillDirs` in `kits.json`), your installed Plugins (`~/.gemini/config/plugins/`), and optional rules in `~/.gemini/config/skill-router/kits.json`.
-2. For each Project, it writes `<project>/.agents/skills.json` (with `exclude` for global Skills, plus managed `entries` for non-global shared folders like `~/.agents/skills/` when active) and `<project>/.agents/plugins.json` when any globally-enabled Plugin is hidden — or removes the file if nothing is needed.
+2. For each Project, it writes `<project>/.agents/skills.json` (with `exclude` for global Skills including `~/.agents/skills/`, plus managed `entries` for custom `kits.json` `skillDirs` when active) and `<project>/.agents/plugins.json` when any globally-enabled Plugin is hidden — or removes the file if nothing is needed.
 3. Manual pins live in `~/.gemini/config/skill-router/overrides.json`, and managed exclude tracking lives in `~/.gemini/config/skill-router/state.json`.
 4. Global `~/.gemini/config/skills.json` and `~/.gemini/config/config.json` are **never modified**.
 

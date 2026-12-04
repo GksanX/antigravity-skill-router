@@ -526,6 +526,7 @@ test('discovers shared skill dirs (global skills.json, ~/.agents/skills, kits.js
   mk(path.join(sharedAgentsDir, 'cross-agent-b', 'SKILL.md'), '---\nname: cross-agent-b\ndescription: Shared B\n---\n');
   mk(path.join(sharedAgentsDir, 'video-director', 'SKILL.md'), '---\nname: video-director-shadowed\ndescription: Should be shadowed by personal video-director\n---\n');
   mk(path.join(customKitDir, 'custom-dir-skill', 'SKILL.md'), '---\nname: custom-dir-skill\ndescription: From kits.json skillDirs\n---\n');
+  mk(path.join(customKitDir, 'custom-dir-b', 'SKILL.md'), '---\nname: custom-dir-b\ndescription: Second custom dir skill\n---\n');
 
   const inheritedJson = path.join(tmp, 'team-skills.json');
   mk(inheritedJson, JSON.stringify({
@@ -550,8 +551,9 @@ test('discovers shared skill dirs (global skills.json, ~/.agents/skills, kits.js
     assert.equal(catalog.skills.has('team-secret'), false);
     assert.equal(catalog.skills.get('global-shared')?.globallyLoaded, true);
     assert.equal(catalog.skills.has('experimental-foo'), false);
-    assert.equal(catalog.skills.get('cross-agent-a')?.globallyLoaded, false);
+    assert.equal(catalog.skills.get('cross-agent-a')?.globallyLoaded, true);
     assert.equal(catalog.skills.get('custom-dir-skill')?.source, 'custom');
+    assert.equal(catalog.skills.get('custom-dir-skill')?.globallyLoaded, false);
 
     const rep = router.buildReport();
     assert.equal(rep.skillIcons['cross-agent-a']?.icon, '🤝');
@@ -561,40 +563,40 @@ test('discovers shared skill dirs (global skills.json, ~/.agents/skills, kits.js
 
     const projShared = path.join(tmp, 'proj-shared-test');
     fs.mkdirSync(projShared, {recursive: true});
-    // Disable cross-agent-b (from ~/.agents/skills) and global-shared (from global skills.json)
+    // Disable cross-agent-b (user-global ~/.agents/skills in Antigravity v2.36+), global-shared, and custom-dir-b
     router.setOverride(projShared, 'skill:cross-agent-b', false);
     router.setOverride(projShared, 'skill:global-shared', false);
+    router.setOverride(projShared, 'skill:custom-dir-b', false);
     router.runSync([projShared]);
 
     const sFile = path.join(projShared, '.agents', 'skills.json');
     const synced = JSON.parse(fs.readFileSync(sFile, 'utf8'));
     assert.ok(synced.exclude.includes('global-shared'));
-    assert.equal(synced.exclude.includes('cross-agent-b'), false);
-    const sharedEntry = synced.entries?.find((e) => router.pathKey(e.path) === router.pathKey(sharedAgentsDir));
-    assert.deepEqual(sharedEntry, {path: sharedAgentsDir, exclude: ['cross-agent-b']});
+    assert.ok(synced.exclude.includes('cross-agent-b'));
+    assert.equal(synced.entries?.some((e) => router.pathKey(e.path) === router.pathKey(sharedAgentsDir)), false);
     const customEntry = synced.entries?.find((e) => router.pathKey(e.path) === router.pathKey(customKitDir));
-    assert.deepEqual(customEntry, {path: customKitDir});
+    assert.deepEqual(customEntry, {path: customKitDir, exclude: ['custom-dir-b']});
     assert.equal(synced.entries?.some((e) => router.pathKey(e.path) === router.pathKey(globalEntryDir)), false);
 
-    // Turning OFF cross-agent-a as well drops sharedAgentsDir from entries completely
-    router.setOverride(projShared, 'skill:cross-agent-a', false);
+    // Turning OFF custom-dir-skill as well drops customKitDir from entries completely
+    router.setOverride(projShared, 'skill:custom-dir-skill', false);
     router.runSync([projShared]);
-    const syncedNoShared = JSON.parse(fs.readFileSync(sFile, 'utf8'));
-    assert.equal(syncedNoShared.entries?.some((e) => router.pathKey(e.path) === router.pathKey(sharedAgentsDir)), false);
+    const syncedNoCustom = JSON.parse(fs.readFileSync(sFile, 'utf8'));
+    assert.equal(syncedNoCustom.entries, undefined);
 
-    // Custom project entry pointing to the same dir is preserved without duplication, and disabled skills still go to exclude
-    mk(sFile, JSON.stringify({entries: [{path: sharedAgentsDir, customTag: true}]}));
-    router.setOverride(projShared, 'skill:cross-agent-a', true);
+    // Custom project entry pointing to customKitDir is preserved without duplication, and disabled skills go to exclude
+    mk(sFile, JSON.stringify({entries: [{path: customKitDir, customTag: true}]}));
+    router.setOverride(projShared, 'skill:custom-dir-skill', true);
     router.runSync([projShared]);
     const syncedCustom = JSON.parse(fs.readFileSync(sFile, 'utf8'));
-    assert.equal(syncedCustom.entries.filter((e) => router.pathKey(e.path) === router.pathKey(sharedAgentsDir)).length, 1);
+    assert.equal(syncedCustom.entries.filter((e) => router.pathKey(e.path) === router.pathKey(customKitDir)).length, 1);
     assert.equal(syncedCustom.entries[0].customTag, true);
-    assert.ok(syncedCustom.exclude.includes('cross-agent-b'));
+    assert.ok(syncedCustom.exclude.includes('custom-dir-b'));
 
     // Reset removes managed entries & excludes while preserving custom project entry
     router.runReset([projShared], {clearOverrides: true});
     const afterReset = JSON.parse(fs.readFileSync(sFile, 'utf8'));
-    assert.deepEqual(afterReset, {entries: [{path: sharedAgentsDir, customTag: true}]});
+    assert.deepEqual(afterReset, {entries: [{path: customKitDir, customTag: true}]});
   } finally {
     fs.rmSync(router.GLOBAL_SKILLS_JSON, {force: true});
     fs.rmSync(sharedAgentsDir, {recursive: true, force: true});
@@ -681,6 +683,42 @@ test('lists standalone global MCPs (stripping secrets) and wraps/unwraps cleanly
     fs.rmSync(router.GLOBAL_MCP_CONFIG_JSON, {force: true});
     fs.rmSync(router.MCP_WRAPPERS_JSON, {force: true});
     fs.rmSync(path.join(cfg, 'plugins', 'chrome-devtools'), {recursive: true, force: true});
+  }
+});
+
+test('parses JSONC plugin.json manifests and flags Project Rule files over 24 KB', () => {
+  const jsoncDir = path.join(router.PLUGINS_ROOT, 'jsonc-demo');
+  mk(
+    path.join(jsoncDir, 'plugin.json'),
+    `{
+      // JSONC line comment with URL-like text
+      "name": "jsonc-demo",
+      "displayName": "JSONC Demo",
+      /* block comment */
+      "homepage": "https://example.com/a//b,c}",
+      "description": "Valid JSONC plugin manifest",
+    }\n`,
+  );
+  const bigRulePath = path.join(projPlain, 'AGENTS.md');
+  const hadBigRule = fs.existsSync(bigRulePath);
+  const prevRuleContent = hadBigRule ? fs.readFileSync(bigRulePath, 'utf8') : null;
+  try {
+    const plugins = router.listInstalledPlugins();
+    const hit = plugins.find((p) => p.id === 'jsonc-demo');
+    assert.ok(hit, 'expected JSONC plugin to be discovered');
+    assert.equal(hit.name, 'JSONC Demo');
+    assert.equal(hit.description, 'Valid JSONC plugin manifest');
+
+    fs.writeFileSync(bigRulePath, 'a'.repeat(router.RULE_MAX_BYTES + 10));
+    const rep = router.buildReport();
+    const plainProj = rep.projects.find((p) => p.path === projPlain);
+    const rule = plainProj?.rules.find((r) => r.file === 'AGENTS.md');
+    assert.ok(rule);
+    assert.equal(rule.overLimit, true);
+  } finally {
+    fs.rmSync(jsoncDir, {recursive: true, force: true});
+    if (hadBigRule) fs.writeFileSync(bigRulePath, prevRuleContent);
+    else fs.rmSync(bigRulePath, {force: true});
   }
 });
 

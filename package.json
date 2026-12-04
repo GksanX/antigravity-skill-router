@@ -1,6 +1,6 @@
 {
   "name": "skill-router",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Route personal Skills and globally-enabled Plugins per Antigravity Project via native .agents/skills.json and .agents/plugins.json.",
   "type": "module",
