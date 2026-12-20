@@ -46,14 +46,14 @@ Any personal Skill in `~/.gemini/config/skills/`, `~/.gemini/config/skills.json`
 
 ## Extra shared Skill directories (`skillDirs[]`, optional)
 
-An optional array of extra directories containing `<skill-name>/SKILL.md` folders (supports `~/` and absolute paths). Skill Router already discovers `~/.gemini/config/skills/`, `~/.gemini/config/skills.json` (`entries`/`inherits`, read-only), and `~/.agents/skills/` automatically. Non-global shared directories (`~/.agents/skills/` and `skillDirs`) are injected into `<project>/.agents/skills.json` `entries` only for Projects that use them, and cleanly removed on Reset.
+An optional array of extra directories containing `<skill-name>/SKILL.md` folders (supports `~/` and absolute paths). Skill Router already discovers `~/.gemini/config/skills/`, `~/.gemini/config/skills.json` (`entries`/`inherits`, read-only), and `~/.agents/skills/` automatically. The shared `~/.agents/skills/` root is global on supported versions and uses project exclusions. Only non-global directories from `skillDirs` are injected into `<project>/.agents/skills.json` `entries` only for Projects that use them, and cleanly removed on Reset.
 
 ## Plugin rules (`plugins[]`, optional)
 
 | Field | Required | Meaning |
 | :--- | :--- | :--- |
 | `id` | yes | Plugin directory name under `~/.gemini/config/plugins/` (e.g. `cloudflare`, `firebase`). |
-| `detect` | yes | Same rule schema below. Applies only when the Plugin is enabled globally in Settings -> Customizations -> Plugins; non-matching Projects exclude the Plugin via `<project>/.agents/plugins.json`. |
+| `detect` | yes | Same rule schema below. Applies only when the Plugin is enabled globally in Settings -> Customizations -> Plugins. Skill Router writes a non-matching Plugin to `<project>/.agents/plugins.json` `exclude`. The runtime supports `plugins.json` manifests and config-level `exclude`, but public Antigravity Plugin docs are incomplete; verify after runtime upgrades. |
 
 Any globally-enabled Plugin not listed in `plugins[]` defaults to ON and can still be toggled off or on per Project in the panel.
 

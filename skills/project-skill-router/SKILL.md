@@ -11,7 +11,7 @@ description: >-
 
 # Project Skill Router
 
-Skill Router keeps each Antigravity Project's `.agents/skills.json` and `.agents/plugins.json` in sync so a Project loads only the personal/shared Skills (`~/.gemini/config/skills/`, `~/.gemini/config/skills.json`, `~/.agents/skills/`, and optional `skillDirs` in `kits.json`) and globally-enabled Plugins (`~/.gemini/config/plugins/`) it needs. It never silently edits global `~/.gemini/config/skills.json` or `config.json`.
+Skill Router keeps each Antigravity Project's `.agents/skills.json` and `.agents/plugins.json` in sync. `.agents/skills.json` routes personal/shared Skills. `.agents/plugins.json` uses the runtime's JSON customization manifest (`exclude`) for per-Project Plugin filtering; the public Plugins docs do not describe the full manifest, so verify this behavior after Antigravity upgrades. It never silently edits global `~/.gemini/config/skills.json` or `config.json`.
 
 ## Agent-managed workflow (preferred when user asks you to act)
 
@@ -56,6 +56,8 @@ node <plugin>/bin/cli.mjs --report                        # JSON report the pane
 
 ## Create or edit a Kit, shared `skillDirs`, or Plugin detection rule
 
+Ungrouped personal skills default to on. To restrict an optional skill to manual selection, use a named kit with `detect: {}`. Review existing pins and exclusions, then dry-run with a neutral folder and a matching project before syncing. A plugin without a detection rule defaults to on if globally enabled.
+
 Personal Kits, optional extra `skillDirs`, and optional Plugin rules live in `~/.gemini/config/skill-router/kits.json` (or `$GEMINI_HOME/config/skill-router/kits.json`). Plugin updates never touch it.
 
 1. Read [references/kits-schema.md](references/kits-schema.md) for the format.
@@ -65,7 +67,8 @@ Personal Kits, optional extra `skillDirs`, and optional Plugin rules live in `~/
 ## Scope and limits
 
 - Per-Project toggle changes apply to new conversations only (no Antigravity restart needed, and zero prompt-cache invalidation in the active session).
+- Existing exclusions in `.agents/skills.json` or `.agents/plugins.json` are preserved as user-owned; malformed or symlinked manifests are skipped rather than overwritten. The panel's **Check with Antigravity** action is read-only and compares configuration with local plugin discovery.
 - `wrap_mcp` / `unwrap_mcp` creates or removes a native Plugin directory under `~/.gemini/config/plugins/` — remind the user to reload Plugins in **Settings -> Customizations -> Plugins** once (ideally between sessions so an active long conversation keeps its prompt cache).
-- Conversations outside a Project ("Not in Project") do not read per-Project `.agents/skills.json` or `.agents/plugins.json`, so all personal Skills and globally-enabled Plugins load there.
-- Plugins disabled globally in Settings -> Customizations -> Plugins stay off everywhere; enable them in Settings first to toggle or auto-route them per Project.
+- Conversations outside a Project ("Not in Project") do not read per-Project `.agents/skills.json` or `.agents/plugins.json`, so global Skills and globally-enabled Plugins load there; Skills only in `skillDirs` do not. There is no separate outside-Project toggle. Global MCP conversion/restore is only exposed from Overview/Outside and affects all Projects.
+- Plugins disabled globally in Settings -> Customizations -> Plugins stay off everywhere. Per-Project Plugin filtering uses `.agents/plugins.json` `exclude`; this depends on the installed Antigravity runtime applying config-level excludes to global Plugins, so verify after upgrades.
 - To opt a Project out, click **Pause routing** in the panel, call `skill_router_manage(action: "pause", project: ...)`, or create `<project>/.agents/.skills-router-ignore`.

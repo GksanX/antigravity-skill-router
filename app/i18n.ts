@@ -74,22 +74,21 @@ const en: Dict = {
   missing_body: 'The router keeps this Project’s previous settings. Mount the drive, then press “Sync all” in Overview.',
   always_on: 'Antigravity Plugins',
   always_on_sub: 'Global switch in Settings → Customizations → Plugins',
-  always_on_hint: 'Global Plugin switches stay in Settings → Customizations → Plugins. Open any Project to toggle globally-enabled Plugins on or off for that Project (via .agents/plugins.json).',
-  plugins_project_sub: 'Per-Project switches via .agents/plugins.json',
-  plugins_project_hint: 'Plugins enabled in Settings → Customizations → Plugins can be hidden per Project here (hides their Skills, MCP, Rules & Hooks). Turn globally-off Plugins on in Settings first.',
+  always_on_hint: 'Global Plugin switches stay in Settings → Customizations → Plugins. Per-Project exclusions are written to .agents/plugins.json and apply from the next new conversation.',
+  plugins_project_sub: 'Per-Project filtering via .agents/plugins.json',
+  plugins_project_hint: 'Plugins enabled in Settings → Customizations → Plugins can be hidden per Project here via .agents/plugins.json. Public Plugin docs are incomplete; turn globally-off Plugins on in Settings first.',
   plugin_global_off_hint: 'Off globally in Settings → Customizations → Plugins — enable there to route per Project.',
-  plugin_default_reason: 'On by default — switch off to hide this Plugin (Skills + MCP + Rules + Hooks) in this Project.',
+  plugin_default_reason: 'On by default. Switch off to hide this Plugin in this Project.',
   plugins_count: '{on}/{total} on',
   builtin_tools: 'Antigravity built-in Skills',
   builtin_tools_desc: 'Planning, agent teams, Plugin management…',
   outside_sub: 'Conversations under “Not in Project”.',
-  outside_info:
-    'Outside a Project, Antigravity does not read per-Project .agents/skills.json or .agents/plugins.json, so all personal Skills and globally-enabled Plugins load automatically. Open a Project to use per-Project routing.',
+  outside_info: 'Outside Projects has no separate switch. Antigravity uses global settings here, so enabled Plugins load here and in every Project that does not exclude them. To hide a Plugin for one Project, open that Project and switch it off there. Switching it off in Settings disables it everywhere.',
   loaded_now: 'Loaded now',
   st_on: 'On',
   st_off: 'Off',
-  why_personal: 'Personal Skills always load outside Projects.',
-  why_missing: 'Off because none of this Kit’s Skills are installed.',
+  why_personal: 'Global Skills load outside Projects. Skills from Skill Router skillDirs do not.',
+  why_missing: 'Off because this Kit has no globally installed Skills.',
   toast_on: 'Turned on “{kit}”',
   toast_off: 'Turned off “{kit}”',
   toast_auto: '“{kit}”: back to auto',
@@ -137,7 +136,7 @@ const en: Dict = {
   language: 'Language',
   lang_auto: 'Auto (System)',
   global_mcp_heading: 'Standalone Global MCPs',
-  global_mcp_hint: 'Defined in ~/.gemini/config/mcp_config.json (always on globally). Convert one into a Plugin to toggle it per Project without copying secrets into workspaces.',
+  global_mcp_hint: 'Defined in ~/.gemini/config/mcp_config.json. Converting to a Plugin changes the setup for all Projects and does not copy secrets into workspaces.',
   mcp_wrap_btn: 'Convert to Plugin',
   mcp_unwrap_btn: 'Restore to Global MCP',
   mcp_wrapped_badge: 'MCP Plugin',
@@ -161,6 +160,18 @@ const en: Dict = {
   skill_pin_on: 'Turned on individually. Click to follow Kit.',
   skill_pin_off: 'Turned off individually. Click to follow Kit.',
   skill_toggle_hint: 'Click any Skill to toggle it individually',
+  scope_check: 'Check with Antigravity',
+  scope_match: '{n} plugins match Antigravity',
+  scope_diff: 'Differs from Antigravity: {names}',
+  scope_local: 'Project only: {names}',
+  scope_project_only: 'Project only. Not loaded outside this Project.',
+  scope_custom: 'Excluded in Project config',
+  scope_blocked: 'Sync skipped. Check {file} before making changes.',
+  scope_unavailable: 'Could not verify with Antigravity. Showing configuration only.',
+  mcp_global_confirm: 'Changing “{name}” affects all Projects. Continue?',
+  mcp_unwrap_confirm: '“{name}” will become a global MCP. This removes its per-Project settings everywhere. Continue?',
+  why_project_only: 'Not installed globally. Available only inside Projects.',
+
 };
 
 const vi: Dict = {
@@ -234,22 +245,21 @@ const vi: Dict = {
   missing_body: 'Router giữ nguyên cài đặt cũ của Project này. Gắn lại ổ đĩa rồi bấm “Đồng bộ tất cả” ở Tổng quan.',
   always_on: 'Plugin của Antigravity',
   always_on_sub: 'Công tắc tổng trong Settings → Customizations → Plugins',
-  always_on_hint: 'Công tắc tổng của Plugin nằm trong Settings → Customizations → Plugins. Mở từng Project để gạt bật/tắt riêng các Plugin đang bật cho Project đó (qua .agents/plugins.json).',
+  always_on_hint: 'Công tắc tổng của Plugin nằm trong Settings → Customizations → Plugins. Loại trừ theo từng Project được ghi vào .agents/plugins.json và áp dụng từ hội thoại mới.',
   plugins_project_sub: 'Gạt riêng cho Project qua .agents/plugins.json',
-  plugins_project_hint: 'Các Plugin đang bật trong Settings → Customizations → Plugins có thể gạt ẩn riêng cho Project này (ẩn trọn Skill, MCP, Rule & Hook). Plugin đang tắt toàn cục cần bật ở Settings trước.',
+  plugins_project_hint: 'Gạt tắt Plugin đang bật riêng cho Project này qua .agents/plugins.json. Plugin đang tắt toàn cục cần bật ở Settings trước.',
   plugin_global_off_hint: 'Đang tắt toàn cục trong Settings → Customizations → Plugins — bật ở đó để lọc theo từng Project.',
-  plugin_default_reason: 'Mặc định bật — gạt tắt để ẩn Plugin này (Skill + MCP + Rule + Hook) riêng cho Project này.',
+  plugin_default_reason: 'Mặc định bật. Gạt tắt để ẩn Plugin này riêng cho Project này.',
   plugins_count: '{on}/{total} đang bật',
   builtin_tools: 'Skill có sẵn của Antigravity',
   builtin_tools_desc: 'Lập kế hoạch, nhóm agent, quản lý Plugin…',
   outside_sub: 'Các hội thoại ở mục “Not in Project”.',
-  outside_info:
-    'Ngoài Project không đọc .agents/skills.json hay .agents/plugins.json riêng, nên toàn bộ Skill cá nhân và Plugin đang bật đều được nạp. Hãy mở hội thoại trong một Project để lọc gọn.',
+  outside_info: 'Ngoài Project không có công tắc riêng. Antigravity dùng trạng thái global, nên Plugin đang bật sẽ nạp ở đây và ở mọi Project không loại trừ nó. Muốn tắt riêng, hãy mở một Project và tắt tại đó. Tắt trong Settings sẽ tắt ở mọi nơi.',
   loaded_now: 'Đang nạp',
   st_on: 'Đang bật',
   st_off: 'Đang tắt',
-  why_personal: 'Skill cá nhân luôn có mặt ngoài Project.',
-  why_missing: 'Tắt vì chưa có Skill nào của Kit này được cài đặt.',
+  why_personal: 'Skill global luôn có mặt ngoài Project. Skill từ skillDirs của Skill Router thì không.',
+  why_missing: 'Tắt vì Kit này không có Skill global nào đang được cài đặt.',
   toast_on: 'Đã bật “{kit}”',
   toast_off: 'Đã tắt “{kit}”',
   toast_auto: '“{kit}”: để máy tự chọn',
@@ -297,7 +307,7 @@ const vi: Dict = {
   language: 'Ngôn ngữ',
   lang_auto: 'Tự động (Hệ thống)',
   global_mcp_heading: 'MCP Global đơn lẻ',
-  global_mcp_hint: 'Khai báo trong ~/.gemini/config/mcp_config.json (luôn bật toàn cục). Chuyển sang Plugin để bật/tắt theo từng Project mà không chép secret vào dự án.',
+  global_mcp_hint: 'Khai báo trong ~/.gemini/config/mcp_config.json. Chuyển sang Plugin thay đổi thiết lập cho mọi Project và không chép secret vào dự án.',
   mcp_wrap_btn: 'Chuyển sang Plugin',
   mcp_unwrap_btn: 'Trả về Global MCP',
   mcp_wrapped_badge: 'MCP Plugin',
@@ -321,6 +331,18 @@ const vi: Dict = {
   skill_pin_on: 'Bạn tự bật riêng. Bấm để theo lại Kit.',
   skill_pin_off: 'Bạn tự tắt riêng. Bấm để theo lại Kit.',
   skill_toggle_hint: 'Bấm vào từng Skill để bật/tắt riêng',
+  scope_check: 'Kiểm tra với Antigravity',
+  scope_match: '{n} plugin khớp với Antigravity',
+  scope_diff: 'Khác với Antigravity: {names}',
+  scope_local: 'Chỉ trong Project: {names}',
+  scope_project_only: 'Chỉ trong Project. Không nạp ngoài Project này.',
+  scope_custom: 'Đã loại trừ trong cấu hình Project',
+  scope_blocked: 'Bỏ qua đồng bộ. Kiểm tra {file} trước khi thay đổi.',
+  scope_unavailable: 'Không kiểm tra được với Antigravity. Đang hiển thị cấu hình.',
+  mcp_global_confirm: 'Thay đổi “{name}” ảnh hưởng mọi Project. Tiếp tục?',
+  mcp_unwrap_confirm: '“{name}” sẽ thành MCP global và xóa thiết lập riêng của nó ở mọi Project. Tiếp tục?',
+  why_project_only: 'Không cài toàn cục. Chỉ có trong Project.',
+
 };
 
 const zhCN: Dict = {
@@ -436,6 +458,18 @@ const zhCN: Dict = {
   skill_pin_on: '已单独开启（点击恢复跟随 Kit）',
   skill_pin_off: '已单独关闭（点击恢复跟随 Kit）',
   skill_toggle_hint: '点击单个 Skill 可单独开关',
+  scope_check: '与 Antigravity 核对',
+  scope_match: '{n} 个插件与 Antigravity 一致',
+  scope_diff: '与 Antigravity 不一致：{names}',
+  scope_local: '仅此 Project：{names}',
+  scope_project_only: '仅此 Project，在 Project 外不加载。',
+  scope_custom: '已在 Project 配置中排除',
+  scope_blocked: '已跳过同步。请检查 {file}。',
+  scope_unavailable: '无法与 Antigravity 核对，仅显示配置。',
+  mcp_global_confirm: '更改“{name}”会影响所有 Project。继续？',
+  mcp_unwrap_confirm: '“{name}”将变为全局 MCP，并移除所有 Project 的单独设置。继续？',
+  why_project_only: '未全局安装，仅在 Project 内可用。',
+
 };
 
 const zhTW: Dict = {
@@ -551,6 +585,18 @@ const zhTW: Dict = {
   skill_pin_on: '已單獨開啟（點擊恢復跟隨 Kit）',
   skill_pin_off: '已單獨關閉（點擊恢復跟隨 Kit）',
   skill_toggle_hint: '點擊單個 Skill 可單獨開關',
+  scope_check: '與 Antigravity 核對',
+  scope_match: '{n} 個 Plugin 與 Antigravity 一致',
+  scope_diff: '與 Antigravity 不一致：{names}',
+  scope_local: '僅此 Project：{names}',
+  scope_project_only: '僅此 Project，在 Project 外不載入。',
+  scope_custom: '已在 Project 設定中排除',
+  scope_blocked: '已略過同步。請檢查 {file}。',
+  scope_unavailable: '無法與 Antigravity 核對，僅顯示設定。',
+  mcp_global_confirm: '變更“{name}”會影響所有 Project。繼續？',
+  mcp_unwrap_confirm: '“{name}”將成為全域 MCP，並移除所有 Project 的個別設定。繼續？',
+  why_project_only: '未全域安裝，僅在 Project 內可用。',
+
 };
 
 const ja: Dict = {
@@ -665,6 +711,18 @@ const ja: Dict = {
   skill_pin_on: '個別にオン（クリックで Kit に連動）',
   skill_pin_off: '個別にオフ（クリックで Kit に連動）',
   skill_toggle_hint: '各 Skill をクリックして個別にオン/オフ',
+  scope_check: 'Antigravity と照合',
+  scope_match: '{n} 個の Plugin が Antigravity と一致',
+  scope_diff: 'Antigravity と不一致：{names}',
+  scope_local: 'この Project のみ：{names}',
+  scope_project_only: 'この Project 内のみ。外部では読み込みません。',
+  scope_custom: 'Project 設定で除外',
+  scope_blocked: '同期をスキップしました。{file} を確認してください。',
+  scope_unavailable: 'Antigravity と照合できません。設定のみ表示しています。',
+  mcp_global_confirm: '「{name}」の変更は全 Project に影響します。続けますか？',
+  mcp_unwrap_confirm: '「{name}」はグローバル MCP になり、全 Project の個別設定を削除します。続けますか？',
+  why_project_only: 'グローバルには未インストール。Project 内のみで利用可能です。',
+
 };
 
 const ko: Dict = {
@@ -779,6 +837,18 @@ const ko: Dict = {
   skill_pin_on: '개별적으로 켬 (클릭하여 Kit에 맞춤)',
   skill_pin_off: '개별적으로 끔 (클릭하여 Kit에 맞춤)',
   skill_toggle_hint: '각 Skill을 클릭해 개별적으로 켜거나 끌 수 있습니다',
+  scope_check: 'Antigravity와 확인',
+  scope_match: '{n}개 Plugin이 Antigravity와 일치',
+  scope_diff: 'Antigravity와 다름: {names}',
+  scope_local: '이 Project 전용: {names}',
+  scope_project_only: '이 Project 전용입니다. 밖에서는 불러오지 않습니다.',
+  scope_custom: 'Project 설정에서 제외됨',
+  scope_blocked: '동기화를 건너뜀. {file}을(를) 확인하세요.',
+  scope_unavailable: 'Antigravity와 확인할 수 없습니다. 설정만 표시합니다.',
+  mcp_global_confirm: '“{name}” 변경은 모든 Project에 적용됩니다. 계속?',
+  mcp_unwrap_confirm: '“{name}”이(가) 전역 MCP가 되고 모든 Project의 개별 설정이 삭제됩니다. 계속?',
+  why_project_only: '전역에 설치되지 않음. Project 내에서만 사용 가능합니다.',
+
 };
 
 const es: Dict = {
@@ -893,6 +963,18 @@ const es: Dict = {
   skill_pin_on: 'Activado individualmente (clic para seguir al Kit)',
   skill_pin_off: 'Desactivado individualmente (clic para seguir al Kit)',
   skill_toggle_hint: 'Haz clic en cualquier Skill para activarla o desactivarla por separado',
+  scope_check: 'Comprobar con Antigravity',
+  scope_match: '{n} plugins coinciden con Antigravity',
+  scope_diff: 'Difiere de Antigravity: {names}',
+  scope_local: 'Solo Project: {names}',
+  scope_project_only: 'Solo en este Project. No se carga fuera de él.',
+  scope_custom: 'Excluido en la configuración del Project',
+  scope_blocked: 'Sincronización omitida. Revisa {file}.',
+  scope_unavailable: 'No se pudo comprobar con Antigravity. Mostrando solo la configuración.',
+  mcp_global_confirm: 'Cambiar “{name}” afecta a todos los Project. ¿Continuar?',
+  mcp_unwrap_confirm: '“{name}” pasará a ser un MCP global y se eliminarán sus ajustes por Project. ¿Continuar?',
+  why_project_only: 'No instalado globalmente. Solo disponible dentro de Projects.',
+
 };
 
 const fr: Dict = {
@@ -1007,6 +1089,18 @@ const fr: Dict = {
   skill_pin_on: 'Activé individuellement (cliquer pour suivre le Kit)',
   skill_pin_off: 'Désactivé individuellement (cliquer pour suivre le Kit)',
   skill_toggle_hint: 'Cliquez sur une Skill pour l’activer/désactiver individuellement',
+  scope_check: 'Vérifier avec Antigravity',
+  scope_match: '{n} plugins correspondent à Antigravity',
+  scope_diff: 'Diffère d’Antigravity : {names}',
+  scope_local: 'Project uniquement : {names}',
+  scope_project_only: 'Uniquement dans ce Project. Non chargé à l’extérieur.',
+  scope_custom: 'Exclu dans la configuration du Project',
+  scope_blocked: 'Synchronisation ignorée. Vérifiez {file}.',
+  scope_unavailable: 'Impossible de vérifier avec Antigravity. Affichage de la configuration uniquement.',
+  mcp_global_confirm: 'Modifier « {name} » affecte tous les Project. Continuer ?',
+  mcp_unwrap_confirm: '« {name} » deviendra un MCP global et supprimera ses réglages par Project. Continuer ?',
+  why_project_only: 'Non installé globalement. Disponible uniquement dans les Projects.',
+
 };
 
 const de: Dict = {
@@ -1121,6 +1215,18 @@ const de: Dict = {
   skill_pin_on: 'Einzeln aktiviert (klicken, um dem Kit zu folgen)',
   skill_pin_off: 'Einzeln deaktiviert (klicken, um dem Kit zu folgen)',
   skill_toggle_hint: 'Klicke auf einen Skill, um ihn einzeln umzuschalten',
+  scope_check: 'Mit Antigravity prüfen',
+  scope_match: '{n} Plugins stimmen mit Antigravity überein',
+  scope_diff: 'Weicht von Antigravity ab: {names}',
+  scope_local: 'Nur in diesem Project: {names}',
+  scope_project_only: 'Nur in diesem Project. Wird außerhalb nicht geladen.',
+  scope_custom: 'In der Project-Konfiguration ausgeschlossen',
+  scope_blocked: 'Synchronisierung übersprungen. Prüfe {file}.',
+  scope_unavailable: 'Konnte nicht mit Antigravity geprüft werden. Nur Konfiguration wird angezeigt.',
+  mcp_global_confirm: 'Änderungen an „{name}“ betreffen alle Projects. Fortfahren?',
+  mcp_unwrap_confirm: '„{name}“ wird ein globaler MCP. Alle Project-Einstellungen werden entfernt. Fortfahren?',
+  why_project_only: 'Nicht global installiert. Nur innerhalb von Projects verfügbar.',
+
 };
 
 const ptBR: Dict = {
@@ -1235,6 +1341,18 @@ const ptBR: Dict = {
   skill_pin_on: 'Ativado individualmente (clique para seguir o Kit)',
   skill_pin_off: 'Desativado individualmente (clique para seguir o Kit)',
   skill_toggle_hint: 'Clique em qualquer Skill para ativar ou desativar separadamente',
+  scope_check: 'Verificar com Antigravity',
+  scope_match: '{n} plugins correspondem ao Antigravity',
+  scope_diff: 'Difere do Antigravity: {names}',
+  scope_local: 'Somente neste Project: {names}',
+  scope_project_only: 'Somente neste Project. Não carregado fora dele.',
+  scope_custom: 'Excluído na configuração do Project',
+  scope_blocked: 'Sincronização ignorada. Verifique {file}.',
+  scope_unavailable: 'Não foi possível verificar com o Antigravity. Mostrando apenas a configuração.',
+  mcp_global_confirm: 'Alterar “{name}” afeta todos os Projects. Continuar?',
+  mcp_unwrap_confirm: '“{name}” passará a ser um MCP global e removerá suas configurações por Project. Continuar?',
+  why_project_only: 'Não instalado globalmente. Disponível apenas dentro de Projects.',
+
 };
 
 const ru: Dict = {
@@ -1349,6 +1467,18 @@ const ru: Dict = {
   skill_pin_on: 'Включено отдельно (нажмите, чтобы следовать Kit)',
   skill_pin_off: 'Отключено отдельно (нажмите, чтобы следовать Kit)',
   skill_toggle_hint: 'Нажмите на любой Skill, чтобы включить или выключить отдельно',
+  scope_check: 'Проверить в Antigravity',
+  scope_match: '{n} Plugin совпадают с Antigravity',
+  scope_diff: 'Отличается от Antigravity: {names}',
+  scope_local: 'Только в этом Project: {names}',
+  scope_project_only: 'Только в этом Project. Вне его не загружается.',
+  scope_custom: 'Исключено в настройках Project',
+  scope_blocked: 'Синхронизация пропущена. Проверьте {file}.',
+  scope_unavailable: 'Не удалось проверить в Antigravity. Показана только конфигурация.',
+  mcp_global_confirm: 'Изменение «{name}» затронет все Projects. Продолжить?',
+  mcp_unwrap_confirm: '«{name}» станет глобальным MCP, настройки по Projects будут удалены. Продолжить?',
+  why_project_only: 'Не установлено глобально. Доступно только внутри Projects.',
+
 };
 
 const id: Dict = {
@@ -1463,6 +1593,18 @@ const id: Dict = {
   skill_pin_on: 'Dinyalakan terpisah (klik untuk mengikuti Kit)',
   skill_pin_off: 'Dimatikan terpisah (klik untuk mengikuti Kit)',
   skill_toggle_hint: 'Klik Skill mana saja untuk menyalakan/mematikan secara terpisah',
+  scope_check: 'Periksa dengan Antigravity',
+  scope_match: '{n} Plugin cocok dengan Antigravity',
+  scope_diff: 'Berbeda dari Antigravity: {names}',
+  scope_local: 'Hanya Project: {names}',
+  scope_project_only: 'Hanya di Project ini. Tidak dimuat di luarnya.',
+  scope_custom: 'Dikecualikan di konfigurasi Project',
+  scope_blocked: 'Sinkronisasi dilewati. Periksa {file}.',
+  scope_unavailable: 'Tidak dapat memeriksa dengan Antigravity. Menampilkan konfigurasi saja.',
+  mcp_global_confirm: 'Mengubah “{name}” memengaruhi semua Project. Lanjut?',
+  mcp_unwrap_confirm: '“{name}” akan menjadi MCP global dan menghapus pengaturan per Project. Lanjut?',
+  why_project_only: 'Tidak terpasang secara global. Hanya tersedia di dalam Project.',
+
 };
 
 export const LOCALES: Record<string, Dict> = {

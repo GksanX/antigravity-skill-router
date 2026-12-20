@@ -439,6 +439,48 @@ test('routes globally-enabled Plugins per Project via .agents/plugins.json and r
   fs.unlinkSync(path.join(projPlain, '.agents', 'plugins.json'));
 });
 
+test('preserves same-ID user excludes and tolerates malformed native exclude values', () => {
+  const project = path.join(tmp, 'proj-preexcluded');
+  mk(path.join(project, 'notes.md'), 'pre-existing\n');
+  mk(path.join(project, '.agents', 'plugins.json'), JSON.stringify({exclude: ['caveman']}));
+  router.runSync([project]);
+  let pluginCfg = JSON.parse(fs.readFileSync(path.join(project, '.agents', 'plugins.json'), 'utf8'));
+  assert.ok(pluginCfg.exclude.includes('caveman'));
+  router.runReset([project]);
+  pluginCfg = JSON.parse(fs.readFileSync(path.join(project, '.agents', 'plugins.json'), 'utf8'));
+  assert.deepEqual(pluginCfg.exclude, ['caveman']);
+
+  fs.writeFileSync(path.join(project, '.agents', 'plugins.json'), JSON.stringify({exclude: 'caveman'}));
+  router.runSync([project]);
+  pluginCfg = JSON.parse(fs.readFileSync(path.join(project, '.agents', 'plugins.json'), 'utf8'));
+  assert.ok(Array.isArray(pluginCfg.exclude));
+  assert.ok(pluginCfg.exclude.includes('caveman'));
+});
+
+test('ignores malformed detect fields and normalizes Windows file globs', () => {
+  const prev = fs.readFileSync(router.USER_KITS_JSON, 'utf8');
+  try {
+    fs.writeFileSync(router.USER_KITS_JSON, JSON.stringify({
+      kits: [{id: 'malformed', skills: ['disk-clean'], detect: {
+        files: 'production.json', dependencies: {}, notKeywords: 'ignore',
+        nameKeywords: 'proj', pathKeywords: null, topLevelKeywords: 42, withKits: 'other',
+      }}],
+    }));
+    const {kits} = router.loadKits();
+    assert.doesNotThrow(() => router.effectiveKits(projPlain, kits));
+
+    const winProject = path.join(tmp, 'proj-windows-glob');
+    mk(path.join(winProject, 'packages', 'app', 'vite.config.ts'), 'export default {};\n');
+    const sig = router.scanSignals(winProject);
+    const rule = {files: ['packages\\*\\vite.config.*']};
+    const winEff = router.effectiveKits(winProject, [{id: 'x', kind: 'kit', skills: ['disk-clean'], missingSkills: [], detect: rule}], {}, sig);
+    assert.equal(winEff.x.on, true);
+    assert.ok(winEff.x.signals.includes('packages/app/vite.config.ts'));
+  } finally {
+    fs.writeFileSync(router.USER_KITS_JSON, prev);
+  }
+});
+
 test('readAllowedFile & saveKitsFile enforce strict allowlist and validate JSON', () => {
   const ruleFile = router.readAllowedFile(path.join(projVideo, 'AGENTS.md'));
   assert.equal(ruleFile.editable, false);
@@ -521,7 +563,7 @@ test('discovers shared skill dirs (global skills.json, ~/.agents/skills, kits.js
   mk(path.join(inheritedDir, 'team-lint', 'SKILL.md'), '---\nname: team-lint\ndescription: Team linter\n---\n');
   mk(path.join(inheritedDir, 'team-secret', 'SKILL.md'), '---\nname: team-secret\ndescription: Excluded by inherit\n---\n');
   mk(path.join(globalEntryDir, 'global-shared', 'SKILL.md'), '---\nname: global-shared\ndescription: From global skills.json\n---\n');
-  mk(path.join(globalEntryDir, 'experimental-foo', 'SKILL.md'), '---\nname: experimental-foo\ndescription: Excluded by regex\n---\n');
+  mk(path.join(globalEntryDir, 'experimental-foo', 'SKILL.md'), '---\nname: experimental-foo\ndescription: Excluded by literal folder name\n---\n');
   mk(path.join(sharedAgentsDir, 'cross-agent-a', 'SKILL.md'), '---\nname: cross-agent-a\nicon: 🤝\ndescription: Shared A\n---\n');
   mk(path.join(sharedAgentsDir, 'cross-agent-b', 'SKILL.md'), '---\nname: cross-agent-b\ndescription: Shared B\n---\n');
   mk(path.join(sharedAgentsDir, 'video-director', 'SKILL.md'), '---\nname: video-director-shadowed\ndescription: Should be shadowed by personal video-director\n---\n');
@@ -535,7 +577,7 @@ test('discovers shared skill dirs (global skills.json, ~/.agents/skills, kits.js
   }));
   mk(router.GLOBAL_SKILLS_JSON, JSON.stringify({
     inherits: [{path: inheritedJson, exclude: ['team-secret']}],
-    entries: [{path: globalEntryDir, exclude: ['experimental-.*']}],
+    entries: [{path: globalEntryDir, exclude: ['experimental-foo']}],
   }));
 
   const prevKitsRaw = fs.readFileSync(router.USER_KITS_JSON, 'utf8');
@@ -672,13 +714,22 @@ test('lists standalone global MCPs (stripping secrets) and wraps/unwraps cleanly
     // Unwrapping an ordinary non-wrapped plugin must be refused
     assert.throws(() => router.unwrapGlobalMcp('caveman'), /not wrapped by Skill Router/);
 
-    // Unwrap chrome-devtools restores exact server entry and cleans up overrides + excludes
+    // A disabled MCP is now represented by the wrapper manifest, so the
+    // restored global entry must retain its original disabled state.
     const unwrapped = router.unwrapGlobalMcp('chrome-devtools');
     assert.equal(unwrapped.serverName, 'chrome-devtools');
     assert.equal(fs.existsSync(wrapped.pluginDir), false);
     const restoredGlobal = JSON.parse(fs.readFileSync(router.GLOBAL_MCP_CONFIG_JSON, 'utf8'));
     assert.equal(restoredGlobal.mcpServers['chrome-devtools'].env.API_KEY, 'TOP_SECRET_VALUE');
     assert.equal(router.loadOverrides()[router.pathKey(projPlain)]?.['plugin:chrome-devtools'], undefined);
+
+    // A disabled global MCP must remain disabled through wrap/unwrap.
+    const disabledWrapped = router.wrapGlobalMcp('remote-api');
+    const disabledPlugin = router.listInstalledPlugins().find((p) => p.id === disabledWrapped.pluginId);
+    assert.equal(disabledPlugin?.enabled, false);
+    router.unwrapGlobalMcp(disabledWrapped.pluginId);
+    const restoredDisabled = JSON.parse(fs.readFileSync(router.GLOBAL_MCP_CONFIG_JSON, 'utf8'));
+    assert.equal(restoredDisabled.mcpServers['remote-api'].disabled, true);
   } finally {
     fs.rmSync(router.GLOBAL_MCP_CONFIG_JSON, {force: true});
     fs.rmSync(router.MCP_WRAPPERS_JSON, {force: true});
@@ -722,4 +773,125 @@ test('parses JSONC plugin.json manifests and flags Project Rule files over 24 KB
   }
 });
 
+test('saveKitsFile rejects malformed kits/plugins/detect shapes before writing', () => {
+  const prev = fs.readFileSync(router.USER_KITS_JSON, 'utf8');
+  try {
+    assert.throws(() => router.saveKitsFile(JSON.stringify({kits: [{id: 'bad-kit', skills: ['disk-clean'], detect: {files: 'package.json'}}]})), /detect\.files/);
+    assert.throws(() => router.saveKitsFile(JSON.stringify({kits: [{id: 'bad kit', skills: []}]})), /\.id/);
+    assert.throws(() => router.saveKitsFile(JSON.stringify({plugins: [{id: '', detect: {}}]})), /plugins\[0\]\.id/);
+    assert.throws(() => router.saveKitsFile(JSON.stringify({plugins: [{id: 'wrangler-helper', detect: {always: 'yes'}}]})), /detect\.always/);
+    assert.equal(fs.readFileSync(router.USER_KITS_JSON, 'utf8'), prev);
+  } finally {
+    fs.writeFileSync(router.USER_KITS_JSON, prev);
+  }
+});
+
+test('discovers alternate plugin manifests and global plugins.json entries', () => {
+  const extParent = path.join(tmp, 'external-plugins');
+  mk(path.join(extParent, 'ext-plugin', '.antigravity-plugin', 'plugin.json'), JSON.stringify({name: 'ext-plugin', displayName: 'External', description: 'Ext'}));
+  mk(path.join(extParent, 'ext-other', '.gemini-plugin', 'plugin.json'), JSON.stringify({name: 'ext-other', displayName: 'Other'}));
+  mk(path.join(cfg, 'plugins', 'alt-manifest', '.antigravity-plugin', 'plugin.json'), JSON.stringify({name: 'alt-manifest', displayName: 'Alt'}));
+  const prevGlobalPlugins = fs.existsSync(router.GLOBAL_PLUGINS_JSON) ? fs.readFileSync(router.GLOBAL_PLUGINS_JSON, 'utf8') : null;
+  try {
+    mk(router.GLOBAL_PLUGINS_JSON, JSON.stringify({
+      entries: [{path: extParent, exclude: ['ext-other']}],
+    }));
+    const plugins = router.listInstalledPlugins();
+    const ext = plugins.find((p) => p.id === 'ext-plugin');
+    assert.ok(ext);
+    assert.equal(ext.name, 'External');
+    assert.equal(plugins.some((p) => p.id === 'ext-other'), false);
+    assert.ok(plugins.find((p) => p.id === 'alt-manifest'));
+
+    router.setOverride(projPlain, 'plugin:ext-plugin', false);
+    router.runSync([projPlain]);
+    const plainPlugins = JSON.parse(fs.readFileSync(path.join(projPlain, '.agents', 'plugins.json'), 'utf8'));
+    assert.ok(plainPlugins.exclude.includes('ext-plugin'));
+    router.runReset([projPlain], {clearOverrides: true});
+  } finally {
+    if (prevGlobalPlugins === null) fs.rmSync(router.GLOBAL_PLUGINS_JSON, {force: true});
+    else fs.writeFileSync(router.GLOBAL_PLUGINS_JSON, prevGlobalPlugins);
+    fs.rmSync(extParent, {recursive: true, force: true});
+    fs.rmSync(path.join(cfg, 'plugins', 'alt-manifest'), {recursive: true, force: true});
+  }
+});
+
+test('skips symlinked .agents manifests and preserves string entries', () => {
+  const project = path.join(tmp, 'proj-string-entries');
+  mk(path.join(project, '.agents', 'skills.json'), JSON.stringify({entries: ['./shared-skills']}));
+  router.runSync([project]);
+  const cfgAfter = JSON.parse(fs.readFileSync(path.join(project, '.agents', 'skills.json'), 'utf8'));
+  assert.deepEqual(cfgAfter.entries, ['./shared-skills']);
+
+  const outside = path.join(tmp, 'outside-agents-target');
+  fs.mkdirSync(outside, {recursive: true});
+  const unsafeProject = path.join(tmp, 'proj-symlink-agents');
+  fs.mkdirSync(unsafeProject, {recursive: true});
+  let madeSymlink = false;
+  try {
+    fs.symlinkSync(outside, path.join(unsafeProject, '.agents'));
+    madeSymlink = true;
+  } catch { /* skip on platforms without symlink permission */ }
+  if (madeSymlink) {
+    const res = router.runSync([unsafeProject]);
+    assert.equal(res.projects[0].status, 'SKIP_UNSAFE');
+    assert.equal(fs.existsSync(path.join(outside, 'skills.json')), false);
+
+    const unsafeManifestProj = path.join(tmp, 'proj-symlink-manifest');
+    mk(path.join(unsafeManifestProj, 'readme.md'), 'x');
+    fs.mkdirSync(path.join(unsafeManifestProj, '.agents'), {recursive: true});
+    const outsideFile = path.join(outside, 'skills.json');
+    fs.writeFileSync(outsideFile, '{"custom":true}\n');
+    fs.symlinkSync(outsideFile, path.join(unsafeManifestProj, '.agents', 'skills.json'));
+    const res2 = router.runSync([unsafeManifestProj]);
+    assert.equal(res2.projects[0].status, 'SKIP_UNSAFE');
+    assert.equal(fs.readFileSync(outsideFile, 'utf8'), '{"custom":true}\n');
+  }
+});
+
 test.after(() => fs.rmSync(tmp, {recursive: true, force: true}));
+
+test('auto-off preserves a pre-existing user exclusion and malformed manifests are never overwritten', () => {
+  const project = path.join(tmp, 'proj-auto-custom');
+  mk(path.join(project, 'notes.md'), 'x\n');
+  mk(path.join(project, '.agents', 'plugins.json'), JSON.stringify({exclude: ['wrangler-helper']}));
+  // wrangler-helper is auto-excluded in this project by kits.json; it must still survive reset.
+  router.runSync([project]);
+  let plugins = JSON.parse(fs.readFileSync(path.join(project, '.agents', 'plugins.json'), 'utf8'));
+  assert.ok(plugins.exclude.includes('wrangler-helper'));
+  router.runReset([project], {clearOverrides: true});
+  plugins = JSON.parse(fs.readFileSync(path.join(project, '.agents', 'plugins.json'), 'utf8'));
+  assert.deepEqual(plugins.exclude, ['wrangler-helper']);
+
+  const broken = path.join(tmp, 'proj-broken-manifest');
+  mk(path.join(broken, '.agents', 'plugins.json'), '{"exclude": [');
+  const before = fs.readFileSync(path.join(broken, '.agents', 'plugins.json'), 'utf8');
+  reg('p-broken', 'Broken', broken);
+  try {
+    const result = router.runSync([broken]);
+    assert.equal(result.projects[0].status, 'SKIP_MANIFEST');
+    assert.equal(fs.readFileSync(path.join(broken, '.agents', 'plugins.json'), 'utf8'), before);
+    const report = router.buildReport();
+    const blocked = report.projects.find((p) => p.path === broken);
+    assert.equal(blocked.blocked, '.agents/plugins.json');
+    assert.ok(blocked.warnings.some((w) => w.code === 'scope_blocked'));
+    assert.throws(() => router.saveProjectPins(broken, [{itemId: 'skill:disk-clean', value: false}]));
+    assert.equal(fs.readFileSync(path.join(broken, '.agents', 'plugins.json'), 'utf8'), before);
+  } finally {
+    fs.rmSync(path.join(cfg, 'projects', 'p-broken.json'), {force: true});
+  }
+});
+
+test('malformed kits.json blocks sync instead of rewriting project manifests', () => {
+  const prev = fs.readFileSync(router.USER_KITS_JSON, 'utf8');
+  const project = path.join(tmp, 'proj-bad-kits');
+  mk(path.join(project, 'notes.md'), 'x\n');
+  try {
+    fs.writeFileSync(router.USER_KITS_JSON, '{"kits": [');
+    const res = router.runSync([project]);
+    assert.equal(res.projects[0].status, 'SKIP_CONFIG');
+    assert.equal(fs.existsSync(path.join(project, '.agents', 'skills.json')), false);
+  } finally {
+    fs.writeFileSync(router.USER_KITS_JSON, prev);
+  }
+});

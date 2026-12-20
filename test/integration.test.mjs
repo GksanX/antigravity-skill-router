@@ -143,7 +143,7 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
     for (const expected of [
       'skill_router', 'app_get_report', 'app_set_kit', 'app_reset_pins',
       'app_set_ignored', 'app_rescan', 'app_reset_all', 'app_read_file',
-      'app_save_kits', 'app_check_update', 'app_apply_update', 'app_set_locale',
+      'app_save_kits', 'app_check_update', 'app_apply_update', 'app_set_locale', 'app_check_scope',
     ]) {
       assert.ok(names.includes(expected), `missing tool: ${expected}`);
     }
@@ -281,6 +281,16 @@ test('MCP server handles initialize, tools, resources, pins, pause/resume, reset
 
     const agentReset = await rpc('tools/call', {name: 'skill_router_manage', arguments: {action: 'reset_pins', project: projects[0]}});
     assert.equal(agentReset.result.structuredContent.note.code, 'pins_reset');
+
+    // Invalid batch must fail before applying earlier items.
+    const badBatch = await rpc('tools/call', {
+      name: 'skill_router_manage',
+      arguments: {action: 'set', project: projects[0], items: [{id: 'alpha', value: 'on'}, {id: 'missing-kit', value: 'off'}]},
+    });
+    assert.equal(badBatch.result.isError, true);
+    const repAfterBad = await rpc('tools/call', {name: 'app_get_report', arguments: {}});
+    const p0AfterBad = repAfterBad.result.structuredContent.projects.find((p) => p.path === projects[0]);
+    assert.equal(p0AfterBad.kits.alpha.user, null);
     fs.rmSync(globalMcpPath, {force: true});
   } finally {
     child.stdin.end();
@@ -326,7 +336,7 @@ test('i18n has 100% key and placeholder parity across all 12 locales with zero u
   const dynamicAllowed = new Set([
     'w_project_missing', 'w_ignored_has_excludes', 'n_kits_file_error',
     'n_kits_missing_skills', 'n_kits_duplicate_skills', 'n_projects_missing',
-    'why_personal', 'why_missing',
+    'why_personal', 'why_missing', 'why_project_only', 'scope_blocked',
   ]);
   const unused = enKeys.filter((k) => !dynamicAllowed.has(k) && !appTs.includes(`'${k}'`));
   assert.deepEqual(unused, [], `unused i18n keys: ${unused.join(', ')}`);

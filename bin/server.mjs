@@ -23,12 +23,13 @@ import {
   runSync,
   saveKitsFile,
   setLocalePref,
-  setOverride,
+  saveProjectPins,
   setProjectIgnored,
   unwrapGlobalMcp,
   wrapGlobalMcp,
 } from '../lib/router.mjs';
 import {applyUpdate, checkForUpdate} from '../lib/updater.mjs';
+import {checkRuntimeScope} from '../lib/scope.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_HTML = process.env.SKILL_ROUTER_APP_HTML || path.join(HERE, '..', 'dist', 'app.html');
@@ -119,6 +120,12 @@ const TOOLS = [
     _meta: APP_ONLY,
   },
   {
+    name: 'app_check_scope',
+    description: 'Panel only: read-only comparison with Antigravity plugin discovery.',
+    inputSchema: {type: 'object', properties: {project: {type: 'string'}}},
+    _meta: APP_ONLY,
+  },
+  {
     name: 'app_set_ignored',
     description: 'Panel only: pause routing (revert excludes + write ignore marker) or resume routing for one Project.',
     inputSchema: {
@@ -206,7 +213,7 @@ const TOOLS = [
 
 const log = (m) => process.stderr.write(`[skill-router] ${m}\n`);
 
-const UNCHANGED_STATUSES = new Set(['UNCHANGED', 'CLEAN_NONE', 'SKIP_IGNORED', 'SKIP_INVALID']);
+const UNCHANGED_STATUSES = new Set(['UNCHANGED', 'CLEAN_NONE', 'SKIP_IGNORED', 'SKIP_INVALID', 'SKIP_UNSAFE', 'SKIP_MANIFEST', 'SKIP_CONFIG']);
 const countChanged = (projects) => projects.filter((p) => !UNCHANGED_STATUSES.has(p.status)).length;
 
 function summarize(report) {
@@ -228,6 +235,9 @@ function summarize(report) {
       for (const [s, st] of Object.entries(p.kits[k.id]?.skillStates || {})) {
         if (st.user !== null && st.user !== undefined) pinnedItems.push(`skill:${s}`);
       }
+    }
+    for (const [id, ps] of Object.entries(p.plugins ?? {})) {
+      if (!ps.customExcluded && !ps.workspaceOnly && ps.user !== null && ps.user !== undefined) pinnedItems.push(`plugin:${id}`);
     }
     const hiddenPlugins = report.plugins.filter((pl) => pl.enabled && p.plugins?.[pl.id]?.on === false).map((pl) => pl.id);
     const counts = p.totalSkillCount ? ` [${p.activeSkillCount}/${p.totalSkillCount} Skills]` : '';
@@ -259,7 +269,7 @@ function agentResult(report, note = null, prefix = '') {
   };
 }
 
-function applySingleItemToggle(root, itemId, rawValue, allKits) {
+function prepareItemToggle(itemId, rawValue, allKits) {
   const value = rawValue === 'on' ? true : rawValue === 'off' ? false : rawValue === 'auto' ? null : undefined;
   if (value === undefined) throw new Error('value must be on, off or auto');
   const kit = validateTargetItem(itemId, value, allKits) ?? allKits.find((k) => k.id === itemId && k.kind === 'kit');
@@ -267,7 +277,7 @@ function applySingleItemToggle(root, itemId, rawValue, allKits) {
   const clearKeys = kit?.kind === 'kit'
     ? (value === null ? kit.skills : kit.skills.filter((s) => !sharedWithOther.has(s))).map((s) => `skill:${s}`)
     : [];
-  setOverride(root, itemId, value, {clearKeys});
+  return {itemId, value, clearKeys};
 }
 
 function result(report, note = null) {
@@ -277,6 +287,11 @@ function result(report, note = null) {
 function requireProject(p) {
   const root = path.resolve(String(p || ''));
   if (!isRegistered(root)) throw new Error(`Not a registered Project: ${p}`);
+  try {
+    if (!fs.statSync(root).isDirectory()) throw new Error();
+  } catch {
+    throw new Error(`Project folder not reachable: ${p}`);
+  }
   return root;
 }
 
@@ -317,11 +332,11 @@ async function callTool(name, args = {}) {
       const items = Array.isArray(args.items) ? args.items : [];
       if (!items.length) throw new Error('items must be a non-empty array of {id, value}');
       const allKits = loadKits().kits;
-      for (const it of items) {
+      const prepared = items.map((it) => {
         if (!it || typeof it !== 'object') throw new Error('Each item must be an object with id and value');
-        applySingleItemToggle(root, String(it.id || ''), it.value, allKits);
-      }
-      const s = runSync([root]);
+        return prepareItemToggle(String(it.id || ''), it.value, allKits);
+      });
+      const s = saveProjectPins(root, prepared);
       const report = buildReport({withLogos: false});
       const applied = items.map((i) => `${i.id}=${i.value}`).join(', ');
       return agentResult(
@@ -332,8 +347,7 @@ async function callTool(name, args = {}) {
     }
     if (action === 'reset_pins') {
       const root = requireProject(args.project);
-      clearOverrides([root]);
-      const s = runSync([root]);
+      const s = saveProjectPins(root, null);
       return agentResult(buildReport({withLogos: false}), {code: 'pins_reset', status: s.projects[0]?.status});
     }
     if (action === 'pause' || action === 'resume') {
@@ -382,15 +396,19 @@ async function callTool(name, args = {}) {
     const root = requireProject(args.project);
     const itemId = String(args.kit || '');
     const allKits = loadKits().kits;
-    applySingleItemToggle(root, itemId, args.value, allKits);
-    const s = runSync([root]);
+    const s = saveProjectPins(root, [prepareItemToggle(itemId, args.value, allKits)]);
     return result(buildReport(), {code: 'saved', status: s.projects[0]?.status});
   }
   if (name === 'app_reset_pins') {
     const root = requireProject(args.project);
-    clearOverrides([root]);
-    const s = runSync([root]);
+    const s = saveProjectPins(root, null);
     return result(buildReport(), {code: 'pins_reset', status: s.projects[0]?.status});
+  }
+  if (name === 'app_check_scope') {
+    const project = args.project ? requireProject(args.project) : null;
+    const report = buildReport({withLogos: false});
+    const scopeCheck = await checkRuntimeScope(report, {projectPath: project});
+    return result({...report, scopeCheck});
   }
   if (name === 'app_set_ignored') {
     const root = requireProject(args.project);
@@ -407,7 +425,10 @@ async function callTool(name, args = {}) {
   if (name === 'app_reset_all') {
     const targets = discoverProjects().map((p) => p.path);
     const clear = args.clearOverrides !== false;
-    const s = runReset(targets, {clearOverrides: clear, clearAllOverrides: clear});
+    const s = runReset(targets, {clearOverrides: clear, clearAllOverrides: false});
+    if (clear) {
+      for (const target of s.projects.filter((p) => !p.status.startsWith('SKIP_'))) clearOverrides([target.path]);
+    }
     const changed = countChanged(s.projects);
     return result(buildReport(), {code: 'restored', count: targets.length, changed});
   }

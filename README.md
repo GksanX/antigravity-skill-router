@@ -4,24 +4,25 @@
 
 # Skill Router
 
-An [Antigravity](https://antigravity.google) Plugin that routes your **personal & shared Skills** (`~/.gemini/config/skills/`, `~/.gemini/config/skills.json`, `~/.agents/skills/`, and optional `skillDirs` in `kits.json`) and **globally-enabled Plugins** (`~/.gemini/config/plugins/`) per Project via native `<project>/.agents/skills.json` and `<project>/.agents/plugins.json` — without touching global Antigravity settings.
+Skill Router keeps each Antigravity Project's `.agents/skills.json` and `.agents/plugins.json` in sync so a Project can hide selected personal/shared Skills and globally installed Plugins. Antigravity's runtime supports `plugins.json` as a customization manifest (`entries`/`inherits` plus `exclude` in its JSON configuration model), though the public Plugins docs page does not describe the full manifest. Skill Router's per-Project filtering of globally installed Plugins therefore depends on the installed runtime applying config-level `exclude` to global Plugins; verify after Antigravity upgrades. It never silently edits global `~/.gemini/config/skills.json` or `config.json`.
 
-Every Skill or Plugin loaded into a conversation adds instructions and tool schemas to the agent's context. Skill Router detects each Project's files and dependencies and writes native `.agents/skills.json` / `.agents/plugins.json` (`exclude`) so each Project loads only what it needs. Global Plugin master switches stay 100% managed by Antigravity **Settings → Customizations → Plugins**, with zero conflict.
+Skill Router detects each Project's files and dependencies and writes `.agents/skills.json` / `.agents/plugins.json` (`exclude`) so each Project loads only what it needs. Existing user-authored exclusions are preserved even when auto-detection wants the same item off. Global Plugin master switches stay managed by Antigravity **Settings → Customizations → Plugins**.
 
 ![Skill Router Panel](assets/preview.png)
 
 ## Features
 
-- **Works out of the box (Zero surprise)**: Every personal Skill and globally-enabled Plugin defaults to ON (matching stock Antigravity) and is immediately toggleable per Project, even before creating `kits.json`.
+- **Works out of the box (Zero surprise)**: Every personal Skill and globally-enabled Plugin defaults to ON unless a Project manifest already excludes it, and is immediately toggleable per Project even before creating `kits.json`.
 - **Smart Kits & Plugin Rules (`kits.json`)**: Group related personal Skills into Kits and add optional auto-detection rules for stack-specific Plugins (such as `cloudflare`, `firebase`, `android`) using declarative rules (`files` up to 3 levels deep, multi-ecosystem `dependencies` across npm/Python/Rust/Go/PHP, `nameKeywords`, `pathKeywords`, `topLevelKeywords`, `notKeywords`, order-independent `withKits`, `always`).
-- **Per-Project Plugin & MCP Routing (`.agents/plugins.json`)**: Hide any globally-enabled Plugin (Skills + MCP + Rules + Hooks) inside Projects that don't need it — without disabling the Plugin globally. Standalone global MCP servers in `~/.gemini/config/mcp_config.json` are surfaced in the panel and can be converted 1-click into native mini-plugins (and restored anytime) so they toggle per Project without copying secrets into workspaces. Globally-disabled Plugins stay off until enabled in Settings.
+- **Per-Project Plugin filtering (`.agents/plugins.json`)**: Skill Router writes top-level `exclude` entries in `<project>/.agents/plugins.json` so the installed Antigravity runtime can hide a globally installed Plugin inside one Project without changing the global Settings switch. The runtime's JSON configuration model includes `CustomizationSourceConfig.exclude` and plugin discovery filtering; public Plugin docs are incomplete and behavior may vary by Antigravity version, so verify after upgrades.
+- **Scope check**: The panel can compare its configured Plugin view with Antigravity's local plugin discovery (`Check with Antigravity`). This is read-only and only runs when you press the button.
 - **Interactive Panel** in the sidebar, the side pane `+` menu, or by asking the agent to open Skill Router:
   - Auto-detects light/dark Project, Plugin, Kit, and Skill icons (`favicon.*`, inline SVG `<link rel="icon">`, web app manifests, `package.json`/Tauri/Expo/`.directory`, `SKILL.md` frontmatter) with emoji fallback.
   - Shows active Skill counts, expandable Kits with per-Skill individual toggles, hover info popovers, search filtering, built-in **Project Rule viewer** (`AGENTS.md`, `.agents/rules/*.md`), and built-in **`kits.json` JSON editor** (works in both Global Sidebar and Side Pane!).
   - Always-visible **Reload** button, **in-panel language switcher** (12 languages + Auto, persisted in `prefs.json`), and light/dark theme sync.
 - **Flexible Agent Management (`skill_router_manage`)**: Ask the agent in natural language to optimize a Project's Skills/Plugins, batch-toggle items, edit `kits.json` / `skillDirs`, or wrap a standalone global MCP — handled safely through one lazy-loaded MCP tool without manual file editing.
 - **Auto sync** when a conversation starts in a Project (`SessionStart` hook).
-- **Safe writes, on-demand GitHub updates & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json` (cleaning up deleted Skills/Plugins while preserving custom `entries`/`inherits`/`exclude`), adds `.agents/skills.json` and `.agents/plugins.json` to `.git/info/exclude` (including git worktrees), includes an always-accessible **Updates** button (`git pull --ff-only` for Git installs + GitHub manifest check & link for non-Git installs, zero background network calls), and restores stock Antigravity defaults in one click or one CLI command.
+- **Safe writes, on-demand GitHub updates & clean rollback**: Atomic writes only on change, tracks managed excludes in `state.json`, preserves custom `entries`/`inherits`/`exclude`, validates Project manifests before editing (malformed JSON or symlinked `.agents` files are skipped), adds `.agents/skills.json` and `.agents/plugins.json` to `.git/info/exclude` (including git worktrees), includes an always-accessible **Updates** button (`git pull --ff-only` for Git installs + GitHub manifest check & link for non-Git installs, zero background network calls), and restores stock Antigravity defaults in one click or one CLI command.
 - Zero runtime dependencies. Linux, macOS and Windows. Node.js 18 or newer.
 
 ## Install
@@ -76,8 +77,8 @@ Click **⚙ kits.json** in the panel (or edit `~/.gemini/config/skill-router/kit
 ## Limits
 
 - Changes apply from the next new conversation (no Antigravity restart needed).
-- Conversations outside a Project ("Not in Project") do not read per-Project `.agents/skills.json` or `.agents/plugins.json`, so all personal Skills and globally-enabled Plugins load there.
-- Plugins turned OFF globally in **Settings → Customizations → Plugins** stay off everywhere — enable them in Settings first if you want to toggle them per Project.
+- Conversations outside a Project ("Not in Project") do not read per-Project `.agents/skills.json` or `.agents/plugins.json`, so global Skills and globally-enabled Plugins load there; Skills only in `skillDirs` do not. There is no separate outside-Project toggle.
+- Antigravity's runtime has `plugins.json` manifests and config-level `exclude` handling, but public Plugin docs are incomplete on per-Project filtering of global Plugins. Verify behavior after runtime upgrades.
 - Pause routing on any Project from the panel (or create an empty `<project>/.agents/.skills-router-ignore`).
 
 ## Command line

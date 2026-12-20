@@ -16,15 +16,16 @@ type Kit = {
   logo?: string | null; logoDark?: string | null; description: Text;
   skills: string[]; missingSkills?: string[];
 };
-type SkillPinState = {on: boolean; user: boolean | null};
+type SkillPinState = {on: boolean; user: boolean | null; customExcluded?: boolean};
 type KitState = {
-  on: boolean; auto: boolean; user: boolean | null; empty?: boolean;
+  on: boolean; auto: boolean; user: boolean | null; empty?: boolean; customExcluded?: boolean;
   signals: string[]; looksFor: string[]; skills: string[];
   skillStates?: Record<string, SkillPinState>;
 };
 type PluginState = {
   on: boolean; auto: boolean; user: boolean | null; locked: boolean;
   globallyEnabled: boolean; hasRule: boolean; signals: string[]; looksFor: string[];
+  customExcluded?: boolean; workspaceOnly?: boolean;
 };
 type Rule = {file: string; path: string; size: number; overLimit?: boolean};
 type Msg = {code: string; [k: string]: unknown};
@@ -33,13 +34,14 @@ type PluginInfo = {
   logo?: string | null; logoDark?: string | null; icon?: string | null;
   enabled: boolean; locked?: boolean; hasRule?: boolean;
   mcpWrapped?: boolean; wrappedServerName?: string | null;
+  source?: string; projectPath?: string;
 };
 type GlobalMcpInfo = {
   name: string; transport: 'stdio' | 'http' | 'unknown'; target: string; disabled: boolean;
 };
 type Project = {
   id: string; name: string; path: string; logo?: string | null; logoDark?: string | null;
-  ignored: boolean; missing: boolean;
+  ignored: boolean; missing: boolean; blocked?: string;
   kits: Record<string, KitState>; plugins?: Record<string, PluginState>;
   activeSkillCount: number; totalSkillCount: number;
   found: string[]; rules: Rule[]; warnings: Msg[];
@@ -50,11 +52,12 @@ type Report = {
   skillDescriptions?: Record<string, string>;
   skillIcons?: Record<string, SkillIconInfo>;
   kits: Kit[]; projects: Project[];
-  outside: Record<string, {on: boolean; why: 'personal' | 'missing'}>;
+  outside: Record<string, {on: boolean; why: 'personal' | 'missing' | 'project_only'}>;
   plugins: PluginInfo[];
   globalMcps?: GlobalMcpInfo[];
   notices: Msg[]; paths: {overrides: string; kits: string; personalSkills: string; skillDirs?: string[]; globalMcpConfig?: string};
   focus?: string; note?: Msg | null;
+  scopeCheck?: {available: boolean; configuredCount?: number; runtimeCount?: number; diffNames?: string[]; configuredOn?: string[]; runtimeOn?: string[]; workspaceOnly?: string[]};
 };
 type OpenedFile = {
   path: string; name: string; editable: boolean; exists: boolean;
@@ -222,7 +225,8 @@ function msgText(m: Msg): string {
   if (typeof m.kit === 'string') p.kit = kitName(kitById(m.kit)) || m.kit;
   if (Array.isArray(m.names)) p.names = list(m.names);
   if (Array.isArray(m.skills)) p.skills = list(m.skills);
-  const prefix = m.code === 'project_missing' || m.code === 'ignored_has_excludes' ? 'w_' : 'n_';
+  if (typeof m.file === 'string') p.file = m.file;
+  const prefix = m.code === 'project_missing' || m.code === 'ignored_has_excludes' ? 'w_' : m.code === 'scope_blocked' ? '' : 'n_';
   return t(prefix + m.code, p);
 }
 
@@ -269,14 +273,15 @@ function onKits(p: Project): Kit[] {
   return (report?.kits ?? []).filter((k) => (p.kits[k.id]?.skills.length ?? 0) > 0);
 }
 function pinnedCount(p: Project): number {
-  const kitPins = Object.values(p.kits).filter((k) => k.user !== null).length;
+  const hasPin = (u: boolean | null | undefined) => u !== null && u !== undefined;
+  const kitPins = Object.values(p.kits).filter((k) => hasPin(k.user)).length;
   const childSkillPins = new Set<string>();
   for (const k of report?.kits ?? []) {
     if (k.kind !== 'kit') continue;
     const states = p.kits[k.id]?.skillStates ?? {};
-    for (const [s, st] of Object.entries(states)) if (st.user !== null) childSkillPins.add(s);
+    for (const [s, st] of Object.entries(states)) if (hasPin(st.user)) childSkillPins.add(s);
   }
-  const pluginPins = Object.values(p.plugins ?? {}).filter((pl) => pl.user !== null).length;
+  const pluginPins = Object.values(p.plugins ?? {}).filter((pl) => !pl.customExcluded && !pl.workspaceOnly && hasPin(pl.user)).length;
   return kitPins + childSkillPins.size + pluginPins;
 }
 function projectIcon(p: Project): string {
@@ -380,7 +385,9 @@ function renderNav() {
 }
 
 function pluginReasonText(ps: PluginState): string {
-  const mine = ps.user !== null;
+  const mine = ps.user !== null && ps.user !== undefined;
+  if (ps.workspaceOnly) return t('scope_project_only');
+  if (ps.customExcluded) return t('scope_custom');
   if (!ps.globallyEnabled) return t('plugin_global_off_hint');
   if (ps.locked) return t('reason_always');
   if (ps.hasRule) return `${reasonText(ps)}${mine ? ` ${t('if_auto', {state: t(ps.auto ? 'state_on' : 'state_off')})}` : ''}`;
@@ -393,14 +400,18 @@ function renderInfoTrigger(kind: string, id: string, labelName: string): string 
   return `<button type="button" class="card-info-btn" id="info-${esc(kind)}-${esc(id)}" data-act="pin-pop" data-pop-kind="${esc(kind)}" data-pop-id="${esc(id)}" aria-expanded="${expanded}" aria-controls="popover" aria-label="${esc(`${t('details')}: ${labelName}`)}" title="${esc(t('details'))}">${ico('info')}</button>`;
 }
 
-function pluginSwitchRow(pl: PluginInfo, ps: PluginState): string {
+function pluginSwitchRow(pl: PluginInfo, ps: PluginState, globalView = false): string {
   const itemKey = `plugin:${pl.id}`;
   const id = `sw-pl-${pl.id}`;
-  const mine = ps.user !== null;
-  const disabled = ps.locked || !ps.globallyEnabled;
+  const mine = ps.user !== null && ps.user !== undefined;
+  const disabled = ps.locked || !ps.globallyEnabled || Boolean(ps.customExcluded) || Boolean(ps.workspaceOnly);
 
   let badge: string;
-  if (ps.locked) {
+  if (ps.workspaceOnly) {
+    badge = `<span class="badge">${esc(t('scope_local', {names: pl.name || pl.id}))}</span>`;
+  } else if (ps.customExcluded) {
+    badge = `<span class="badge">${esc(t('scope_custom'))}</span>`;
+  } else if (ps.locked) {
     badge = `<span class="badge">${esc(t('badge_required'))}</span>`;
   } else if (!ps.globallyEnabled) {
     badge = `<span class="badge">${esc(t('badge_global_off'))}</span>`;
@@ -422,7 +433,7 @@ function pluginSwitchRow(pl: PluginInfo, ps: PluginState): string {
     ${pl.description ? `<div class="kit-desc">${esc(pl.description)}</div>` : ''}
     <div class="kit-card-foot">
       ${badge}
-      ${pl.mcpWrapped ? `<span class="badge">${esc(t('mcp_wrapped_badge'))}</span><button type="button" class="link" data-act="unwrap-mcp" data-plugin="${esc(pl.id)}">${esc(t('mcp_unwrap_btn'))}</button>` : ''}
+      ${pl.mcpWrapped ? `<span class="badge">${esc(t('mcp_wrapped_badge'))}</span>${globalView ? `<button type="button" class="link" data-act="unwrap-mcp" data-plugin="${esc(pl.id)}">${esc(t('mcp_unwrap_btn'))}</button>` : ''}` : ''}
       ${renderInfoTrigger('plugin', pl.id, pl.name)}
     </div>
   </li>`;
@@ -454,9 +465,19 @@ function globalMcpsSection(): string {
   </div>`;
 }
 
+function scopeBanner(): string {
+  const sc = report?.scopeCheck;
+  if (!sc) return '';
+  if (!sc.available) return `<div class="alert info"><span>${esc(t('scope_unavailable'))}</span></div>`;
+  if (sc.diffNames?.length) return `<div class="alert" role="status"><span class="alert-msg">${ico('alert')}<span>${esc(t('scope_diff', {names: list(sc.diffNames)}))}</span></span></div>`;
+  return `<div class="alert info" role="status"><span>${esc(t('scope_match', {n: sc.runtimeCount ?? 0}))}</span></div>`;
+}
+
 function pluginsBlock(project: Project | null = null): string {
-  const plugins = report?.plugins ?? [];
+  if (project?.missing || project?.ignored) return '';
+  const allPlugins = report?.plugins ?? [];
   if (project && !project.missing && !project.ignored) {
+    const plugins = allPlugins.filter((pl) => pl.source !== 'workspace' || pl.projectPath === project.path);
     const activeCount = plugins.filter((pl) => project.plugins?.[pl.id]?.on).length;
     const rows = plugins
       .map((pl) => {
@@ -464,7 +485,7 @@ function pluginsBlock(project: Project | null = null): string {
           on: pl.enabled, auto: pl.enabled, user: null, locked: Boolean(pl.locked),
           globallyEnabled: pl.enabled, hasRule: Boolean(pl.hasRule), signals: [], looksFor: [],
         };
-        return pluginSwitchRow(pl, ps);
+        return pluginSwitchRow(pl, ps, false);
       })
       .join('');
     return `<details class="always"${pluginsOpen ? ' open' : ''}>
@@ -492,10 +513,10 @@ function pluginsBlock(project: Project | null = null): string {
         </li>
         ${rows}
       </ul>
-      ${globalMcpsSection()}
     </details>`;
   }
 
+  const plugins = allPlugins.filter((p) => p.source !== 'workspace');
   const enabledCount = plugins.filter((p) => p.enabled).length;
   const rows = plugins
     .map(
@@ -722,6 +743,7 @@ function renderOverview(): string {
     ? `<div class="toolbar-row"><div class="seg-group" id="project-seg" role="group" aria-label="${esc(t('projects'))}">${segButtons}</div>${filterInput}</div>`
     : '';
   const kitsBtn = `<button type="button" class="btn subtle" data-act="open" data-path="${esc(report!.paths.kits)}">${ico('settings')}<span>${esc(t('open_kits_file'))}</span></button>`;
+  const scopeBtn = `<button type="button" class="btn subtle" data-act="check-scope" ${busy ? 'disabled' : ''}>${esc(t('scope_check'))}</button>`;
   const syncBtn = `<button type="button" class="btn" id="btn-rescan-all" data-act="rescan-all" aria-disabled="${busy}">${btnStackHtml(`${ico('refresh')}<span>${esc(t('rescan_all'))}</span>`, esc(t('rescan_all')), false)}</button>`;
   const rows = renderProjectRows();
   return `<header class="head">
@@ -729,11 +751,11 @@ function renderOverview(): string {
         <div class="head-title-row"><h1>${esc(t('overview'))}</h1><span class="stats-pill">${esc(stats)}</span></div>
         <p class="muted">${esc(t('overview_intro'))}</p>
       </div>
-      <div class="head-actions">${kitsBtn}${syncBtn}</div>
+      <div class="head-actions">${kitsBtn}${scopeBtn}${syncBtn}</div>
     </header>
     ${toolbar}
     <div id="filter-status" class="sr-only" aria-live="polite"></div>
-    ${notices}${emptyNote}
+    ${notices}${scopeBanner()}${emptyNote}
     <div id="overview-grid" class="overview-wrap">${rows.html}</div>
     ${pluginsBlock(null)}
     ${restoreFooter()}`;
@@ -747,7 +769,8 @@ function renderSkillChips(k: Kit, p?: Project): string {
     const buttons = k.skills
       .map((s) => {
         const st = ks?.skillStates?.[s] ?? {on: Boolean(ks?.on), user: null};
-        const pinned = st.user !== null;
+        const pinned = st.user !== null && st.user !== undefined;
+        const customExcluded = Boolean(st.customExcluded);
         const statusKey = pinned
           ? (st.on ? 'skill_pin_on' : 'skill_pin_off')
           : (st.on ? 'skill_on_kit' : 'skill_off_kit');
@@ -755,7 +778,7 @@ function renderSkillChips(k: Kit, p?: Project): string {
         const tip = desc ? `${desc} (${t(statusKey)})` : t(statusKey);
         return `<button type="button" class="skill-toggle ${st.on ? 'is-on' : 'is-off'}${pinned ? ' is-pin' : ''}"
           id="sk-${esc(k.id)}-${esc(s)}" data-act="toggle-skill" data-kit="${esc(k.id)}" data-skill="${esc(s)}"
-          title="${esc(tip)}" aria-pressed="${st.on}">
+          title="${esc(customExcluded ? t('scope_custom') : tip)}" aria-pressed="${st.on}" ${customExcluded ? 'disabled' : ''}>
           <span class="dot" aria-hidden="true"></span>${renderSkillMiniIcon(s)}<span>${esc(s)}</span>${pinned ? `<span class="skill-pin-mark" aria-hidden="true">${ico('pin', 'ico-sm')}</span>` : ''}
         </button>`;
       })
@@ -777,7 +800,8 @@ function renderSkillChips(k: Kit, p?: Project): string {
 function kitReasonText(p: Project, k: Kit): string {
   const s = p.kits[k.id];
   if (!s) return '';
-  const mine = s.user !== null;
+  if (s.customExcluded) return t('scope_custom');
+  const mine = s.user !== null && s.user !== undefined;
   const solo = k.kind === 'skill';
   if (s.empty) return t('kit_empty_hint');
   if (solo) return t('reason_default');
@@ -787,13 +811,14 @@ function kitReasonText(p: Project, k: Kit): string {
 function kitRow(p: Project, k: Kit): string {
   const s = p.kits[k.id];
   if (!s) return '';
-  const mine = s.user !== null;
+  const mine = s.user !== null && s.user !== undefined;
   const solo = k.kind === 'skill';
   const empty = Boolean(s.empty);
+  const customExcluded = Boolean(s.customExcluded);
   const missing = k.missingSkills ?? [];
   const totalInKit = k.skills.length + missing.length;
   const activeInKit = s.skills.length;
-  const childPinned = !solo ? Object.values(s.skillStates ?? {}).filter((st) => st.user !== null).length : 0;
+  const childPinned = !solo ? Object.values(s.skillStates ?? {}).filter((st) => st.user !== null && st.user !== undefined).length : 0;
   const partial = !solo && (childPinned > 0 || (activeInKit > 0 && activeInKit < k.skills.length));
   const countLabel = partial ? `${activeInKit}/${k.skills.length}` : String(k.skills.length);
   const popOpenHere = popPinned && popKey === `kit:${k.id}` && isLayerOpen(document.getElementById('popover'));
@@ -801,7 +826,9 @@ function kitRow(p: Project, k: Kit): string {
   const trailingAction = !solo && totalInKit
     ? `<button type="button" class="skill-pill${partial ? ' partial' : ''}" id="pill-${esc(k.id)}" data-act="pin-pop" data-pop-kind="kit" data-pop-id="${esc(k.id)}" aria-expanded="${popOpenHere}" aria-controls="popover" title="${esc(t('skill_toggle_hint'))}"><span>${esc(t('skill_count', {n: countLabel}))}${missing.length ? ` · ${esc(t('missing_skill_count', {n: missing.length}))}` : ''}</span>${ico('chevDown', 'ico-sm pill-chev')}</button>`
     : renderInfoTrigger('kit', k.id, labelText);
-  const badge = empty
+  const badge = customExcluded
+    ? `<span class="badge">${esc(t('scope_custom'))}</span>`
+    : empty
     ? (missing.length
         ? `<span class="badge warn">${esc(t('missing_skill_count', {n: missing.length}))}</span>`
         : `<span class="badge">${esc(t('skill_count', {n: 0}))}</span>`)
@@ -818,7 +845,7 @@ function kitRow(p: Project, k: Kit): string {
         <label for="${esc(id)}"><strong>${esc(labelText)}</strong></label>
       </div>
       <input type="checkbox" switch role="switch" class="switch" id="${esc(id)}" data-kit="${esc(k.id)}"
-        ${s.on ? 'checked' : ''} ${empty ? 'disabled' : ''}>
+        ${s.on ? 'checked' : ''} ${empty || customExcluded ? 'disabled' : ''}>
     </div>
     ${desc ? `<div class="kit-desc">${esc(desc)}</div>` : ''}
     <div class="kit-card-foot">
@@ -832,9 +859,9 @@ function kitRow(p: Project, k: Kit): string {
 function kitIsPinned(p: Project, k: Kit): boolean {
   const s = p.kits[k.id];
   if (!s) return false;
-  if (s.user !== null) return true;
+  if (s.user !== null && s.user !== undefined) return true;
   if (k.kind === 'kit') {
-    return Object.values(s.skillStates ?? {}).some((st) => st.user !== null);
+    return Object.values(s.skillStates ?? {}).some((st) => st.user !== null && st.user !== undefined);
   }
   return false;
 }
@@ -911,6 +938,7 @@ function renderProject(p: Project): string {
     headerActions.push(`<button type="button" class="btn subtle" data-act="reset-pins" ${busy ? 'disabled' : ''}>${esc(t('reset_all_pins', {n: pinned}))}</button>`);
   }
   if (!p.missing) {
+    headerActions.push(`<button type="button" class="btn subtle" data-act="check-scope" ${busy ? 'disabled' : ''}>${esc(t('scope_check'))}</button>`);
     headerActions.push(
       p.ignored
         ? `<button type="button" class="btn" data-act="resume" ${busy ? 'disabled' : ''}>${esc(t('resume_routing'))}</button>`
@@ -925,6 +953,8 @@ function renderProject(p: Project): string {
   if (p.missing) body = `<div class="alert"><span class="alert-msg">${ico('alert')}<span>${esc(t('missing_body'))}</span></span></div>`;
   else if (p.ignored) {
     body = `<div class="alert info"><span>${esc(t('ignored_body'))}</span></div>`;
+  } else if (p.blocked) {
+    body = `<div class="alert"><span class="alert-msg">${ico('alert')}<span>${esc(t('scope_blocked', {file: p.blocked}))}</span></span></div>`;
   } else {
     const allKits = report!.kits;
     const onCount = allKits.filter((k) => kitIsOn(p, k)).length;
@@ -960,7 +990,7 @@ function renderProject(p: Project): string {
       <p class="muted small">${esc(usage)}<span class="path">${esc(p.path)}</span></p></div></div>
       <div class="head-actions">${headerActions.join('')}</div>
     </header>
-    ${warn}${found}${body}${rules}${pluginsBlock(p)}`;
+    ${warn}${scopeBanner()}${found}${body}${rules}${p.blocked ? '' : pluginsBlock(p)}`;
 }
 
 function renderOutsideCard(k: Kit): string {
@@ -1027,9 +1057,9 @@ function renderOutside(): string {
       </section>`
     : '';
   return `<header class="head"><div class="title-row"><span class="big-icon" aria-hidden="true">${ico('chat', 'ico-lg')}</span>
-      <div><h1>${esc(t('outside'))}</h1><p class="muted">${esc(t('outside_sub'))}</p></div></div></header>
+      <div><h1>${esc(t('outside'))}</h1><p class="muted">${esc(t('outside_sub'))}</p></div></div><div class="head-actions"><button type="button" class="btn subtle" data-act="check-scope" ${busy ? 'disabled' : ''}>${esc(t('scope_check'))}</button></div></header>
     <div class="alert info"><span>${esc(t('outside_info'))}</span></div>
-    ${body}
+    ${scopeBanner()}${body}
     ${pluginsBlock(null)}`;
 }
 
@@ -1291,7 +1321,7 @@ async function drainToggleQueue() {
       } else {
         prevUser = proj?.kits[job.itemId]?.user;
         const states = proj?.kits[job.itemId]?.skillStates;
-        clearedChildren = Boolean(states && Object.values(states).some((st) => st.user !== null));
+        clearedChildren = Boolean(states && Object.values(states).some((st) => st.user !== null && st.user !== undefined));
       }
       const prevValue: 'on' | 'off' | 'auto' = prevUser == null ? 'auto' : prevUser ? 'on' : 'off';
       const kitObj = isPlugin ? undefined : kitById(job.itemId);
@@ -1572,8 +1602,23 @@ async function saveKitsFromModal() {
   }
 }
 
+async function checkScope(triggerEl: HTMLElement | null = null) {
+  if (isActionBusy()) return;
+  busy = true;
+  triggerEl?.setAttribute('aria-busy', 'true');
+  try {
+    const next = await call('app_check_scope', view.kind === 'project' ? {project: view.path} : {});
+    if (next) report = next;
+  } finally {
+    busy = false;
+    triggerEl?.setAttribute('aria-busy', 'false');
+    render();
+  }
+}
+
 async function wrapMcp(name: string, triggerEl: HTMLElement | null = null) {
   if (isActionBusy()) return;
+  if (!window.confirm(t('mcp_global_confirm', {name}))) return;
   busy = true;
   triggerEl?.setAttribute('aria-busy', 'true');
   try {
@@ -1592,6 +1637,7 @@ async function wrapMcp(name: string, triggerEl: HTMLElement | null = null) {
 
 async function unwrapMcp(pluginId: string, triggerEl: HTMLElement | null = null) {
   if (isActionBusy()) return;
+  if (!window.confirm(t('mcp_unwrap_confirm', {name: pluginId}))) return;
   busy = true;
   triggerEl?.setAttribute('aria-busy', 'true');
   try {
@@ -1684,6 +1730,7 @@ function requestCloseModal() {
 // ---------- navigation ----------
 
 function navigateTo(next: View) {
+  if (report) delete report.scopeCheck;
   if (next.kind !== view.kind || (next.kind === 'project' && view.kind === 'project' && next.path !== view.path)) {
     kitQuery = '';
     kitFilter = 'all';
@@ -2110,6 +2157,7 @@ document.addEventListener('click', (e) => {
   else if (act === 'rescan' && current) void rescan(current, el);
   else if (act === 'rescan-all') void rescan(undefined, el);
   else if (act === 'reload') void reloadData();
+  else if (act === 'check-scope') void checkScope(el);
   else if (act === 'open-update') openUpdateModal(el);
   else if (act === 'check-update') void checkUpdates();
   else if (act === 'apply-update') void runApplyUpdate();
